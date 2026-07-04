@@ -19,9 +19,26 @@ const RESPONSE_SCHEMA = {
       type: "string",
       description: 'Active era, e.g. "1990s–present"',
     },
+    origin: {
+      type: "string",
+      description: 'Where they formed or grew up, e.g. "Bristol, England"',
+    },
+    bio: {
+      type: "string",
+      description: "2-3 sentence liner-note style portrait of the artist",
+    },
     essential_track: {
       type: "string",
       description: "The single best entry-point track",
+    },
+    deep_cut: {
+      type: "string",
+      description: "A lesser-known track for listeners ready to go deeper",
+    },
+    trivia: {
+      type: "array",
+      items: { type: "string" },
+      description: "Exactly 3 surprising facts, each under 25 words",
     },
     top_albums: {
       type: "array",
@@ -64,7 +81,17 @@ const RESPONSE_SCHEMA = {
       },
     },
   },
-  required: ["tags", "era", "essential_track", "top_albums", "similar"],
+  required: [
+    "tags",
+    "era",
+    "origin",
+    "bio",
+    "essential_track",
+    "deep_cut",
+    "trivia",
+    "top_albums",
+    "similar",
+  ],
   additionalProperties: false,
 } as const;
 
@@ -77,7 +104,12 @@ function buildPrompt(artist: string, existing: string[]): string {
 
 - "tags": exactly 3 short descriptive tags for ${artist}.
 - "era": the era they were/are active, e.g. "1990s–present".
+- "origin": where they formed or grew up, e.g. "Bristol, England".
+- "bio": 2-3 sentences on who they are and why they matter — vivid and opinionated,
+  written like a great liner note, not an encyclopedia entry.
 - "essential_track": the single best entry-point track for a new listener.
+- "deep_cut": one lesser-known track for a listener ready to go deeper (must differ from essential_track).
+- "trivia": exactly 3 genuinely surprising facts about ${artist}, each under 25 words.
 - "top_albums": exactly 3 essential albums, each with "title", "year", and a "note" under 12 words.
 - "similar": exactly 6 similar artists. For each:
   - "name"

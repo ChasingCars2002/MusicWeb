@@ -29,7 +29,11 @@ export type SimilarArtist = {
 export type SimilarPayload = {
   tags: string[];
   era: string;
+  origin: string;
+  bio: string;
   essential_track: string;
+  deep_cut: string;
+  trivia: string[];
   top_albums: Album[];
   similar: SimilarArtist[];
 };
@@ -40,7 +44,11 @@ export type ArtistNode = {
   expanded: boolean;
   tags?: string[];
   era?: string;
+  origin?: string;
+  bio?: string;
   essentialTrack?: string;
+  deepCut?: string;
+  trivia?: string[];
   albums?: Album[];
   reasons?: SimilarArtist; // why this node was linked in
   viaColor?: string;
@@ -60,4 +68,25 @@ export type ArtistLink = {
   color: string;
   surprise: boolean;
   reasonText: string;
+};
+
+/** A link with endpoints flattened to ids, for localStorage persistence. */
+export type SavedLink = Omit<ArtistLink, "source" | "target"> & {
+  source: string;
+  target: string;
+};
+
+export type SavedWeb = {
+  v: 1;
+  nodes: ArtistNode[];
+  links: SavedLink[];
+  trail: string[];
+};
+
+/** An artist pinned to the user's crate (favorites). */
+export type CrateItem = {
+  id: string;
+  era?: string;
+  essentialTrack?: string;
+  viaColor?: string;
 };

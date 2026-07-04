@@ -5,7 +5,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ArtistLink,
   ArtistNode,
+  CrateItem,
   Dim,
+  SavedLink,
+  SavedWeb,
   SimilarPayload,
 } from "@/lib/types";
 import { DIM_COLORS, DIM_LABELS } from "@/lib/types";
@@ -18,7 +21,64 @@ const PANEL_BORDER = "#1E1E32";
 const ACCENT = "#6E7BD9";
 const ALL_DIMS: Dim[] = ["sonic", "emotional", "lineage", "surprise"];
 
+const WEB_STORAGE_KEY = "music-web:web:v1";
+const CRATE_STORAGE_KEY = "music-web:crate:v1";
+const MILESTONE_STORAGE_KEY = "music-web:milestones:v1";
+
+// Deliberately spread across genre, era, and geography — good doorways all.
+const SEED_POOL = [
+  "Radiohead", "Miles Davis", "Kate Bush", "Fela Kuti", "Aphex Twin",
+  "Joni Mitchell", "Kendrick Lamar", "Björk", "Talking Heads", "Nina Simone",
+  "King Crimson", "Massive Attack", "Townes Van Zandt", "J Dilla",
+  "Cocteau Twins", "Sun Ra", "PJ Harvey", "Boards of Canada",
+  "Curtis Mayfield", "Stereolab", "Alice Coltrane", "The Cure",
+  "Erykah Badu", "Brian Eno", "Outkast", "Caetano Veloso", "Portishead",
+  "Can", "D'Angelo", "Sufjan Stevens", "My Bloody Valentine",
+  "Nick Cave & The Bad Seeds",
+];
+
+type Milestone = { key: string; title: string; body: string; earned: (nodes: ArtistNode[]) => boolean };
+
+const MILESTONES: Milestone[] = [
+  {
+    key: "first-leap",
+    title: "✦ Leap of Faith",
+    body: "You followed a surprise connection into unknown territory. The best discoveries live out there.",
+    earned: (nodes) => nodes.some((n) => n.expanded && n.viaColor === DIM_COLORS.surprise),
+  },
+  {
+    key: "artists-10",
+    title: "Wanderer",
+    body: "10 artists in your web. The first threads are humming.",
+    earned: (nodes) => nodes.length >= 10,
+  },
+  {
+    key: "artists-25",
+    title: "Cartographer",
+    body: "25 artists mapped. You're charting territory most listeners never see.",
+    earned: (nodes) => nodes.length >= 25,
+  },
+  {
+    key: "artists-50",
+    title: "Deep Diver",
+    body: "50 artists. This is officially a constellation.",
+    earned: (nodes) => nodes.length >= 50,
+  },
+  {
+    key: "artists-100",
+    title: "Keeper of the Web",
+    body: "100 artists. Your web has become a world of its own.",
+    earned: (nodes) => nodes.length >= 100,
+  },
+];
+
+const spotifySearchUrl = (q: string) =>
+  `https://open.spotify.com/search/${encodeURIComponent(q)}`;
+const youtubeSearchUrl = (q: string) =>
+  `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
+
 type LinkTip = { x: number; y: number; dim: Dim; text: string };
+type Toast = { title: string; body: string };
 
 export default function MusicWeb() {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -43,10 +103,72 @@ export default function MusicWeb() {
   const [selected, setSelected] = useState<ArtistNode | null>(null);
   const [expandingId, setExpandingId] = useState<string | null>(null);
   const [trail, setTrail] = useState<string[]>([]);
-  const [counts, setCounts] = useState({ artists: 0, connections: 0 });
+  const [counts, setCounts] = useState({
+    artists: 0,
+    connections: 0,
+    expanded: 0,
+    surprises: 0,
+  });
   const [activeDims, setActiveDims] = useState<Set<Dim>>(new Set(ALL_DIMS));
   const [error, setError] = useState<string | null>(null);
   const [linkTip, setLinkTip] = useState<LinkTip | null>(null);
+  const [crate, setCrate] = useState<CrateItem[]>([]);
+  const [crateOpen, setCrateOpen] = useState(false);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [savedWebExists, setSavedWebExists] = useState(false);
+  const [seedIdeas, setSeedIdeas] = useState<string[]>([]);
+  const [copied, setCopied] = useState(false);
+
+  const trailRef = useRef<string[]>([]);
+  const earnedRef = useRef<Set<string>>(new Set());
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  /* ---------- persistence (localStorage) ---------- */
+
+  const persistWeb = useCallback(() => {
+    try {
+      if (!nodesRef.current.length) return;
+      const nodes = nodesRef.current.map((n) => ({
+        ...n,
+        fx: null,
+        fy: null,
+        vx: 0,
+        vy: 0,
+      }));
+      const links: SavedLink[] = linksRef.current.map((l) => ({
+        ...l,
+        source: typeof l.source === "string" ? l.source : l.source.id,
+        target: typeof l.target === "string" ? l.target : l.target.id,
+      }));
+      const saved: SavedWeb = { v: 1, nodes, links, trail: trailRef.current };
+      localStorage.setItem(WEB_STORAGE_KEY, JSON.stringify(saved));
+      setSavedWebExists(true);
+    } catch {
+      /* storage full or unavailable — the web just won't persist */
+    }
+  }, []);
+
+  const showToast = useCallback((t: Toast) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast(t);
+    toastTimerRef.current = setTimeout(() => setToast(null), 5000);
+  }, []);
+
+  const checkMilestones = useCallback(() => {
+    for (const m of MILESTONES) {
+      if (earnedRef.current.has(m.key) || !m.earned(nodesRef.current)) continue;
+      earnedRef.current.add(m.key);
+      try {
+        localStorage.setItem(
+          MILESTONE_STORAGE_KEY,
+          JSON.stringify(Array.from(earnedRef.current)),
+        );
+      } catch {
+        /* non-fatal */
+      }
+      showToast({ title: m.title, body: m.body });
+    }
+  }, [showToast]);
 
   /* ---------- styling helpers (imperative, applied to D3 selections) ---------- */
 
@@ -211,11 +333,18 @@ export default function MusicWeb() {
     (sim.force("link") as d3.ForceLink<ArtistNode, ArtistLink>).links(linksRef.current);
     sim.alpha(0.6).restart();
 
-    setCounts({ artists: nodesRef.current.length, connections: linksRef.current.length });
+    setCounts({
+      artists: nodesRef.current.length,
+      connections: linksRef.current.length,
+      expanded: nodesRef.current.filter((n) => n.expanded).length,
+      surprises: linksRef.current.filter((l) => l.surprise).length,
+    });
     setHasGraph(nodesRef.current.length > 0);
     applyStyles();
+    checkMilestones();
+    persistWeb();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [applyStyles]);
+  }, [applyStyles, checkMilestones, persistWeb]);
 
   /* ---------- expansion (calls the API) ---------- */
 
@@ -258,7 +387,11 @@ export default function MusicWeb() {
         parent.expanded = true;
         parent.tags = data.tags;
         parent.era = data.era;
+        parent.origin = data.origin;
+        parent.bio = data.bio;
         parent.essentialTrack = data.essential_track;
+        parent.deepCut = data.deep_cut;
+        parent.trivia = data.trivia;
         parent.albums = data.top_albums;
 
         for (const s of data.similar) {
@@ -328,6 +461,114 @@ export default function MusicWeb() {
   useEffect(() => {
     handleNodeClickRef.current = handleNodeClick;
   }, [handleNodeClick]);
+
+  // keep trailRef in sync and re-persist so the saved web includes the latest trail
+  useEffect(() => {
+    trailRef.current = trail;
+    if (nodesRef.current.length) persistWeb();
+  }, [trail, persistWeb]);
+
+  // one-time client init: restore crate + milestones, detect a saved web, pick seed ideas
+  useEffect(() => {
+    try {
+      const rawCrate = localStorage.getItem(CRATE_STORAGE_KEY);
+      if (rawCrate) {
+        const parsed = JSON.parse(rawCrate) as CrateItem[];
+        if (Array.isArray(parsed)) setCrate(parsed);
+      }
+      const rawMilestones = localStorage.getItem(MILESTONE_STORAGE_KEY);
+      if (rawMilestones) {
+        const parsed = JSON.parse(rawMilestones) as string[];
+        if (Array.isArray(parsed)) earnedRef.current = new Set(parsed);
+      }
+      const rawWeb = localStorage.getItem(WEB_STORAGE_KEY);
+      if (rawWeb) {
+        const saved = JSON.parse(rawWeb) as SavedWeb;
+        if (saved?.v === 1 && Array.isArray(saved.nodes) && saved.nodes.length) {
+          setSavedWebExists(true);
+        }
+      }
+    } catch {
+      /* corrupted storage — start fresh */
+    }
+    // random picks happen client-side only, so SSR markup stays deterministic
+    const shuffled = [...SEED_POOL].sort(() => Math.random() - 0.5);
+    setSeedIdeas(shuffled.slice(0, 5));
+  }, []);
+
+  /* ---------- resume a saved web ---------- */
+
+  const resumeWeb = useCallback(() => {
+    try {
+      const raw = localStorage.getItem(WEB_STORAGE_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as SavedWeb;
+      if (saved?.v !== 1 || !Array.isArray(saved.nodes) || !saved.nodes.length) return;
+      nodesRef.current = saved.nodes;
+      linksRef.current = saved.links;
+      trailRef.current = saved.trail ?? [];
+      setTrail(saved.trail ?? []);
+      refreshGraph();
+    } catch {
+      setError("Couldn't restore your last web — the save was unreadable.");
+    }
+  }, [refreshGraph]);
+
+  /* ---------- crate (favorites) ---------- */
+
+  const inCrate = useCallback(
+    (id: string) => crate.some((c) => c.id === id),
+    [crate],
+  );
+
+  const toggleCrate = useCallback(
+    (node: ArtistNode) => {
+      setCrate((prev) => {
+        const next = prev.some((c) => c.id === node.id)
+          ? prev.filter((c) => c.id !== node.id)
+          : [
+              ...prev,
+              {
+                id: node.id,
+                era: node.era,
+                essentialTrack: node.essentialTrack,
+                viaColor: node.viaColor,
+              },
+            ];
+        try {
+          localStorage.setItem(CRATE_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          /* non-fatal */
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
+  const openCrateArtist = useCallback(
+    (id: string) => {
+      setCrateOpen(false);
+      const node = nodesRef.current.find((n) => n.id === id);
+      if (node) handleNodeClickRef.current(id);
+      else void expandArtist(id);
+    },
+    [expandArtist],
+  );
+
+  const copyPlaylist = useCallback(async () => {
+    const lines = crate.map((c, i) =>
+      `${i + 1}. ${c.id}${c.essentialTrack ? ` — "${c.essentialTrack}"` : ""}`,
+    );
+    const text = `My crate — The Music Web\n\n${lines.join("\n")}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("Couldn't copy to clipboard.");
+    }
+  }, [crate]);
 
   /* ---------- one-time D3 setup ---------- */
 
@@ -477,6 +718,12 @@ export default function MusicWeb() {
     setTrail([]);
     setError(null);
     setLinkTip(null);
+    try {
+      localStorage.removeItem(WEB_STORAGE_KEY);
+    } catch {
+      /* non-fatal */
+    }
+    setSavedWebExists(false);
     refreshGraph();
     const svgEl = svgRef.current;
     const zoom = zoomRef.current;
@@ -598,6 +845,20 @@ export default function MusicWeb() {
 
         <div style={{ display: "flex", gap: 8 }}>
           <button
+            onClick={() => setCrateOpen((o) => !o)}
+            title="Your saved artists"
+            style={{
+              background: crateOpen ? "#15152A" : "transparent",
+              border: `1px solid ${crate.length ? ACCENT : PANEL_BORDER}`,
+              borderRadius: 8,
+              padding: "6px 12px",
+              color: crate.length ? TEXT_1 : TEXT_2,
+              fontSize: 13,
+            }}
+          >
+            ♥ Crate{crate.length > 0 ? ` · ${crate.length}` : ""}
+          </button>
+          <button
             onClick={surpriseMe}
             disabled={expandingId !== null || !hasGraph}
             title="Expand a random unexpanded artist, preferring surprise leaps"
@@ -682,6 +943,80 @@ export default function MusicWeb() {
                 <span style={{ color: DIM_COLORS.surprise }}>violet</span> edges are leaps
                 across genre and era.
               </p>
+
+              {seedIdeas.length > 0 && (
+                <div
+                  className="fade-in"
+                  style={{
+                    marginTop: 26,
+                    display: "flex",
+                    gap: 8,
+                    flexWrap: "wrap",
+                    justifyContent: "center",
+                    alignItems: "center",
+                    pointerEvents: "auto",
+                    maxWidth: 560,
+                  }}
+                >
+                  <span style={{ color: TEXT_3, fontSize: 11, letterSpacing: 1.5, textTransform: "uppercase" }}>
+                    Open a door
+                  </span>
+                  {seedIdeas.map((name) => (
+                    <button
+                      key={name}
+                      onClick={() => void expandArtist(name)}
+                      disabled={expandingId !== null}
+                      style={{
+                        background: "#12121F",
+                        border: `1px solid ${PANEL_BORDER}`,
+                        borderRadius: 999,
+                        padding: "6px 14px",
+                        color: TEXT_2,
+                        fontSize: 13,
+                        opacity: expandingId !== null ? 0.5 : 1,
+                      }}
+                    >
+                      {name}
+                    </button>
+                  ))}
+                  <button
+                    onClick={() => {
+                      const shuffled = [...SEED_POOL].sort(() => Math.random() - 0.5);
+                      setSeedIdeas(shuffled.slice(0, 5));
+                    }}
+                    title="Shuffle suggestions"
+                    style={{
+                      background: "transparent",
+                      border: "none",
+                      color: TEXT_3,
+                      fontSize: 15,
+                      padding: "4px 6px",
+                    }}
+                  >
+                    ⟳
+                  </button>
+                </div>
+              )}
+
+              {savedWebExists && (
+                <button
+                  className="fade-in"
+                  onClick={resumeWeb}
+                  style={{
+                    marginTop: 20,
+                    pointerEvents: "auto",
+                    background: "transparent",
+                    border: `1px solid ${ACCENT}`,
+                    borderRadius: 10,
+                    padding: "9px 18px",
+                    color: ACCENT,
+                    fontSize: 13,
+                    fontWeight: 600,
+                  }}
+                >
+                  ↻ Resume your last web
+                </button>
+              )}
             </div>
           )}
 
@@ -766,22 +1101,44 @@ export default function MusicWeb() {
               >
                 {selected.id}
               </h2>
-              <button
-                onClick={() => {
-                  selectedRef.current = null;
-                  setSelected(null);
-                  applyStyles();
-                }}
-                aria-label="Close panel"
-                style={{ background: "none", border: "none", color: TEXT_3, fontSize: 18 }}
-              >
-                ×
-              </button>
+              <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                <button
+                  onClick={() => toggleCrate(selected)}
+                  aria-label={inCrate(selected.id) ? "Remove from crate" : "Save to crate"}
+                  title={inCrate(selected.id) ? "Remove from crate" : "Save to crate"}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    color: inCrate(selected.id) ? "#FF6B9D" : TEXT_3,
+                    fontSize: 18,
+                    lineHeight: 1,
+                  }}
+                >
+                  {inCrate(selected.id) ? "♥" : "♡"}
+                </button>
+                <button
+                  onClick={() => {
+                    selectedRef.current = null;
+                    setSelected(null);
+                    applyStyles();
+                  }}
+                  aria-label="Close panel"
+                  style={{ background: "none", border: "none", color: TEXT_3, fontSize: 18 }}
+                >
+                  ×
+                </button>
+              </div>
             </div>
 
-            {selected.era && (
+            {(selected.era || selected.origin) && (
               <p style={{ color: TEXT_3, fontSize: 12, marginTop: 4, letterSpacing: 0.5 }}>
-                {selected.era}
+                {[selected.era, selected.origin].filter(Boolean).join(" · ")}
+              </p>
+            )}
+
+            {selected.bio && (
+              <p style={{ color: TEXT_2, fontSize: 13, lineHeight: 1.65, marginTop: 12 }}>
+                {selected.bio}
               </p>
             )}
 
@@ -821,6 +1178,42 @@ export default function MusicWeb() {
                 <p style={{ fontSize: 15, color: TEXT_1, marginTop: 5 }}>
                   ▶ {selected.essentialTrack}
                 </p>
+                <div style={{ display: "flex", gap: 10, marginTop: 8 }}>
+                  {(
+                    [
+                      ["Spotify", spotifySearchUrl(`${selected.id} ${selected.essentialTrack}`)],
+                      ["YouTube", youtubeSearchUrl(`${selected.id} ${selected.essentialTrack}`)],
+                    ] as [string, string][]
+                  ).map(([label, href]) => (
+                    <a
+                      key={label}
+                      href={href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        fontSize: 11,
+                        color: TEXT_2,
+                        textDecoration: "none",
+                        border: `1px solid ${PANEL_BORDER}`,
+                        borderRadius: 999,
+                        padding: "3px 10px",
+                      }}
+                    >
+                      Listen on {label} ↗
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {selected.deepCut && (
+              <div style={{ marginTop: 12 }}>
+                <p style={{ fontSize: 10, color: TEXT_3, letterSpacing: 1.5, textTransform: "uppercase" }}>
+                  Then go deeper
+                </p>
+                <p style={{ fontSize: 13, color: TEXT_2, marginTop: 4 }}>
+                  ◈ {selected.deepCut}
+                </p>
               </div>
             )}
 
@@ -840,6 +1233,22 @@ export default function MusicWeb() {
                         {album.title}
                       </p>
                       <p style={{ fontSize: 12, color: TEXT_2, marginTop: 2 }}>{album.note}</p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {selected.trivia && selected.trivia.length > 0 && (
+              <div style={{ marginTop: 20 }}>
+                <p style={{ fontSize: 10, color: TEXT_3, letterSpacing: 1.5, textTransform: "uppercase" }}>
+                  Field notes
+                </p>
+                <ul style={{ listStyle: "none", marginTop: 8, display: "flex", flexDirection: "column", gap: 8 }}>
+                  {selected.trivia.map((fact) => (
+                    <li key={fact} style={{ display: "flex", gap: 8 }}>
+                      <span style={{ color: ACCENT, fontSize: 12, lineHeight: 1.6 }}>✳</span>
+                      <span style={{ fontSize: 12.5, color: TEXT_2, lineHeight: 1.55 }}>{fact}</span>
                     </li>
                   ))}
                 </ul>
@@ -958,6 +1367,13 @@ export default function MusicWeb() {
         <span style={{ color: TEXT_3, whiteSpace: "nowrap" }}>
           {counts.artists} artist{counts.artists === 1 ? "" : "s"} · {counts.connections}{" "}
           connection{counts.connections === 1 ? "" : "s"}
+          {counts.expanded > 0 && <> · {counts.expanded} explored</>}
+          {counts.surprises > 0 && (
+            <>
+              {" "}
+              · <span style={{ color: DIM_COLORS.surprise }}>{counts.surprises} leap{counts.surprises === 1 ? "" : "s"}</span>
+            </>
+          )}
         </span>
       </footer>
 
@@ -994,6 +1410,177 @@ export default function MusicWeb() {
             {linkTip.dim === "surprise" ? " leap" : ""}
           </p>
           {linkTip.text}
+        </div>
+      )}
+
+      {/* ---- Crate drawer ---- */}
+      {crateOpen && (
+        <aside
+          className="fade-in"
+          aria-label="Your crate"
+          style={{
+            position: "fixed",
+            top: 0,
+            right: 0,
+            bottom: 0,
+            width: 320,
+            background: PANEL_BG,
+            borderLeft: `1px solid ${PANEL_BORDER}`,
+            zIndex: 30,
+            display: "flex",
+            flexDirection: "column",
+            boxShadow: "-12px 0 32px rgba(0,0,0,0.5)",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              padding: "16px 18px",
+              borderBottom: `1px solid ${PANEL_BORDER}`,
+            }}
+          >
+            <h2
+              style={{
+                fontFamily: "var(--font-display)",
+                fontStyle: "italic",
+                fontWeight: 600,
+                fontSize: 20,
+                color: TEXT_1,
+              }}
+            >
+              Your crate
+            </h2>
+            <button
+              onClick={() => setCrateOpen(false)}
+              aria-label="Close crate"
+              style={{ background: "none", border: "none", color: TEXT_3, fontSize: 18 }}
+            >
+              ×
+            </button>
+          </div>
+
+          <div style={{ flex: 1, overflowY: "auto", padding: "8px 18px" }}>
+            {crate.length === 0 ? (
+              <p style={{ color: TEXT_3, fontSize: 13, lineHeight: 1.6, marginTop: 12 }}>
+                Empty so far. Tap the ♡ on any artist to pin them here — your crate
+                survives across visits, even after you clear the web.
+              </p>
+            ) : (
+              crate.map((item) => (
+                <div
+                  key={item.id}
+                  style={{
+                    display: "flex",
+                    alignItems: "flex-start",
+                    gap: 8,
+                    padding: "10px 0",
+                    borderBottom: `1px solid ${PANEL_BORDER}`,
+                  }}
+                >
+                  <span
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: "50%",
+                      background: item.viaColor ?? ACCENT,
+                      marginTop: 6,
+                      flexShrink: 0,
+                    }}
+                  />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <button
+                      onClick={() => openCrateArtist(item.id)}
+                      title="Open in the web"
+                      style={{
+                        background: "none",
+                        border: "none",
+                        color: TEXT_1,
+                        fontSize: 14,
+                        fontFamily: "var(--font-display)",
+                        fontStyle: "italic",
+                        padding: 0,
+                        textAlign: "left",
+                      }}
+                    >
+                      {item.id}
+                    </button>
+                    {item.essentialTrack && (
+                      <p style={{ fontSize: 11.5, color: TEXT_3, marginTop: 2 }}>
+                        ▶ {item.essentialTrack}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    onClick={() => toggleCrate({ id: item.id, depth: 0, expanded: false })}
+                    aria-label={`Remove ${item.id} from crate`}
+                    style={{ background: "none", border: "none", color: TEXT_3, fontSize: 14 }}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+
+          {crate.length > 0 && (
+            <div style={{ padding: 18, borderTop: `1px solid ${PANEL_BORDER}` }}>
+              <button
+                onClick={() => void copyPlaylist()}
+                style={{
+                  width: "100%",
+                  background: copied ? "#1E3A2A" : ACCENT,
+                  border: "none",
+                  borderRadius: 10,
+                  padding: "10px 0",
+                  color: copied ? "#7BE0A3" : "#0B0B14",
+                  fontWeight: 600,
+                  fontSize: 13,
+                  transition: "background 0.2s ease",
+                }}
+              >
+                {copied ? "Copied ✓" : "Copy as playlist"}
+              </button>
+            </div>
+          )}
+        </aside>
+      )}
+
+      {/* ---- Milestone toast ---- */}
+      {toast && (
+        <div
+          className="fade-in"
+          role="status"
+          style={{
+            position: "fixed",
+            bottom: 58,
+            left: "50%",
+            transform: "translateX(-50%)",
+            background: PANEL_BG,
+            border: `1px solid ${ACCENT}88`,
+            borderRadius: 12,
+            padding: "12px 20px",
+            zIndex: 40,
+            maxWidth: 380,
+            textAlign: "center",
+            boxShadow: "0 8px 32px rgba(0,0,0,0.6)",
+          }}
+        >
+          <p
+            style={{
+              fontFamily: "var(--font-display)",
+              fontStyle: "italic",
+              fontWeight: 600,
+              fontSize: 16,
+              color: TEXT_1,
+            }}
+          >
+            {toast.title}
+          </p>
+          <p style={{ fontSize: 12.5, color: TEXT_2, marginTop: 4, lineHeight: 1.5 }}>
+            {toast.body}
+          </p>
         </div>
       )}
     </div>
