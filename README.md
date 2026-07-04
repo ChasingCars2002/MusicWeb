@@ -14,9 +14,26 @@ a map of how music relates.
   - **Emotional** `#FFB347` — shared emotional territory
   - **Lineage** `#5BD9A3` — influence and descent
   - **Surprise** `#B07CFF` (dashed) — an unexpected leap across genre or era
-- Rich detail panel: top 3 albums, essential entry-point track, hooks, era, tags
+- Rich detail panel: liner-note bio, origin + era, top 3 albums, essential
+  entry-point track (with Spotify/YouTube listen links), a deep cut for when
+  you're hooked, three "field notes" trivia facts, hooks, and tags
 - Legend chips double as dimension filters; "✦ Surprise me" expands a random
   unexpanded node (preferring surprise leaps); breadcrumb trail tracks how far you've wandered
+
+## Sticky by design
+
+- **Auto-save + resume** — the web (nodes, edges, trail) persists to
+  `localStorage` after every expansion; come back later and pick up exactly
+  where you left off with "↻ Resume your last web"
+- **The Crate** — pin any artist with ♡; the crate survives clears and
+  reloads, reopens artists in the web, and exports as a copy-paste playlist
+  of essential tracks
+- **Milestones** — toasts celebrate your first surprise-leap expansion and
+  hitting 10 / 25 / 50 / 100 artists (earned once, remembered forever)
+- **Open a door** — the empty state suggests five shuffled seeds spanning
+  genre, era, and geography so there's never a cold start
+- **Session stats** — the footer tracks artists, connections, artists
+  explored, and surprise leaps taken
 
 ## Stack
 
