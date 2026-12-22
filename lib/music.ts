@@ -4,6 +4,8 @@ export type Track = {
   artist: string;
   title: string;
   genre: string;
+  features?: number[];
+  mbid?: string;
   year: number;
   depth: number;
   cover: string;
@@ -383,10 +385,13 @@ export async function api<T>(endpoint: string, body: object): Promise<T> {
 }
 export async function resolve(t: Track, youtube: string) {
   if (t.video) return t;
-  const result = await api<{ video: string; title: string }>("youtube", {
-    query: queryFor(t),
-    youtube,
-    format: t.format,
-  });
+  const result = await api<{ video: string; title: string }>(
+    process.env.NEXT_PUBLIC_STATIC_SITE === "true" ? "youtube" : "playback",
+    {
+      query: queryFor(t),
+      youtube,
+      format: t.format,
+    },
+  );
   return { ...t, video: result.video, title: t.format && t.format !== formats[0] ? result.title : t.title };
 }

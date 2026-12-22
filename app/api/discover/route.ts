@@ -132,6 +132,7 @@ export async function POST(req: Request) {
   const listeners = Number(info?.artist?.stats?.listeners);
   const base: Track = {
     artist,
+    mbid: mb && normalize(mb.artist.name)===normalize(artist) ? mb.artist.id : undefined,
     genre,
     tags,
     title: artist + " top track",

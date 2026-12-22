@@ -1,0 +1,25 @@
+project_id = "MusicWeb"
+
+[auth]
+enabled = true
+site_url = "https://chasingcars2002.github.io/MusicWeb/"
+additional_redirect_urls = ["http://127.0.0.1:3000/", "http://localhost:3000/"]
+
+[auth.email]
+enable_signup = true
+enable_confirmations = true
+
+[realtime]
+enabled = true
+
+[storage]
+enabled = true
+
+[storage.buckets.offshuffle-crates]
+public = false
+file_size_limit = "2MiB"
+allowed_mime_types = ["application/json"]
+
+[functions.offshuffle-export]
+# The handler validates the user with Supabase Auth, including asymmetric JWTs.
+verify_jwt = false

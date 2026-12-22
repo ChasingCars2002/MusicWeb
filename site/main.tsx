@@ -7,11 +7,26 @@ import { finishLogin, redirectUrl } from "@/lib/spotify";
 async function main() {
   const params = new URLSearchParams(location.search);
   if (params.has("state") && (params.has("code") || params.has("error"))) {
-    const result = await finishLogin().then(() => "connected", () => "failed");
+    const result = await finishLogin().then(
+      () => "connected",
+      () => "failed",
+    );
     history.replaceState(null, "", redirectUrl() + "?spotify=" + result);
   }
   createRoot(document.getElementById("root")!).render(
-    <Studio client="" hasYoutube={false} hasLastfm={false} />,
+    <Studio
+      sync={
+        process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+          ? {
+              url: process.env.NEXT_PUBLIC_SUPABASE_URL,
+              anon: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+            }
+          : undefined
+      }
+      client=""
+      hasYoutube={false}
+      hasLastfm={false}
+    />,
   );
 }
 

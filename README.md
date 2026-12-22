@@ -50,3 +50,19 @@ python3 scripts/catalog.py /tmp/songs.csv /tmp/genres.csv
 ```
 
 Up to 25 recent artist lookups are cached in this browser for one hour with offline fallback for seven days. Clearing site storage removes cached discoveries along with saved crates. There is no shared user database.
+
+## Discover
+
+Start with one artist or song and add up to four more. The five picks combine genre tags, curated scenes, musical characteristics, feedback and the selected discovery style. The index uses rounded tempo, energy, acousticness, danceability and instrumentalness from the same track snapshot. These are approximate signals. Try “like Remi Wolf but more funky” or “Crash Into Me”. Use **Share seeds** to send the starting point or **Share mix** to include specific catalog tracks. Links use the URL fragment. Recipients can only resolve tracks in their own catalog. The install manifest supports adding the site to the home screen. Playback needs internet access.
+
+Run `node scripts/discovery.test.mjs` for the 100-search coverage and ranking checks. Run `npm run typecheck`, `npm run build` and `npm run build:site` for both app builds.
+
+## Optional Supabase connection
+
+Use the project URL and **publishable** key from Supabase in the two NEXT_PUBLIC variables in the ignored .env.local file. No database password or secret key belongs in browser code. The Next.js build loads these variables automatically. The static site leaves account features disabled unless both variables are explicitly supplied to the build process. After the remote setup is approved and verified, use `node --env-file=.env.local site/build.mjs` to build a connected Pages site.
+
+- The Supabase CLI must be signed in and linked to the intended project. Inspect existing tables, migrations, policies, buckets and auth settings first. Review the pending database dry run, settings diff and function with the project owner before applying remote changes.
+- The pending migration restricts profile access to the signed-in owner. Private storage snapshots use that user's folder. The configuration specifies a private bucket, email confirmation, the Pages URL and local redirects. Verify the bucket exists and the remote configuration matches before enabling backups.
+- The export function verifies the bearer token through Supabase Auth and reads the caller's crate under row-level security. It runs in the Supabase Edge runtime separately from Next.js.
+- In Connections, sign in and explicitly save a profile to back up the crate, feedback and exploration history. Restore merges tracks and replaces history and feedback. Sign-out leaves browser data intact. Live rooms use a random code and authenticated broadcasts. Keep Connections open and share the code only with intended participants. Songs must be available in the recipient's catalog.
+- For a read-only connection check run `node --env-file=.env.local scripts/check-supabase.mjs`. Only publicly visible objects appear here. Use authenticated project metadata to verify whether the database is empty. To test a known readable column, append the table and column names. The script reports a count without printing personal data.

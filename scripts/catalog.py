@@ -18,6 +18,7 @@ with open(sys.argv[2], encoding="utf-8-sig") as source:
 
 # Additional scene labels for artists missing from the genre snapshot.
 for line in """
+uk hip hop:Dave
 house:Fred again..|James Hype|Purple Disco Machine|Kenny Dope|Vintage Culture|Majestic|D.O.D|James Carter|Shouse
 edm:Imanbek|Prezioso|W&W|INNA
 phonk:Kordhell|INTERWORLD|DVRST
@@ -59,16 +60,18 @@ with open(sys.argv[1], encoding="utf-8-sig") as source:
             continue
         if row["official_video"] != "True" and row["Licensed"] != "True":
             continue
-        artists[name].append((row["official_video"] == "True", float(row["Views"] or 0), song, video[1]))
+        features = [round(float(row["Tempo"] or 0))] + [
+            round(float(row[k] or 0)*10) for k in ("Energy","Acousticness","Danceability","Instrumentalness")]
+        artists[name].append((row["official_video"] == "True", float(row["Views"] or 0), song, video[1], features if features[0] else []))
 
 output = []
 for name, songs in sorted(artists.items()):
     tracks, seen = [], set()
-    for _, views, title, video in sorted(songs, reverse=True):
+    for _, views, title, video, features in sorted(songs, reverse=True):
         if norm(title) in seen or video in seen:
             continue
         seen.update([norm(title), video])
-        tracks.append([title, video])
+        tracks.append([title, video, features])
         if len(tracks) == 8:
             break
     peak = max(s[1] for s in songs)

@@ -1,17 +1,20 @@
 import { Track, byArtist, catalog, groupFor, key, unique } from "./music";
 
-type Entry = [string, string[], number, [string, string][]];
+type Entry = [string, string[], number, [string, string, number[]?][]];
 
 export async function loadDirectory(signal: AbortSignal) {
   const prefix = process.env.NEXT_PUBLIC_STATIC_SITE === "true" ? "./public/" : "/";
   const response = await fetch(prefix + "artists.json", { signal });
   if (!response.ok) throw Error("Artist index unavailable");
   const entries: Entry[] = await response.json();
+  return unpack(entries);
+}
+export function unpack(entries: Entry[]) {
   return entries.flatMap(([artist, tags, depth, tracks]) => {
     const genre = groupFor(tags.join(" "));
-    return tracks.map(([title, video]) => {
+    return tracks.map(([title, video, features]) => {
       const cover = "https://i.ytimg.com/vi/" + video + "/hqdefault.jpg";
-      return { artist, title, video, tags, depth, genre, year: 0, cover, portrait: cover };
+      return { artist, title, video, features, tags, depth, genre, year: 0, cover, portrait: cover };
     });
   });
 }
@@ -22,6 +25,7 @@ export function buildDirectory(index: Track[]) {
   const curated = catalog.map((t) => ({
     ...t,
     tags: artists.get(byArtist(t))?.tags,
+    features: recordings.get(key(t))?.features,
     video: t.video || recordings.get(key(t))?.video,
   }));
   const tracks = unique([...curated, ...index], key);

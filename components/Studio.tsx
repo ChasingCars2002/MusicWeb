@@ -40,18 +40,27 @@ import {
 } from "@/lib/music";
 import { importSeeds, playlistId, spotifySession } from "@/lib/spotify";
 import { buildDirectory, loadDirectory } from "@/lib/directory";
+import { Account } from "./Account";
+import Discover from "./Discover";
+import { Seed } from "@/lib/recommend";
 import Graph from "./Graph";
 import TopSongs from "./TopSongs";
 import Player, { Selection } from "./Player";
 import { Connections, Crate } from "./Panels";
 import { Deck, Explorer } from "./Modes";
 
-type Mode = "Constellation" | "Swipe Deck" | "Explorer";
+type Mode = "Discover" | "Constellation" | "Swipe Deck" | "Explorer";
 type Panel = "crate" | "settings" | "queue" | "seeds" | "filters" | "search" | "";
 type Discovery = { track: Track; neighbors: Track[]; songs: Track[] };
-export type Setup = { client: string; hasYoutube: boolean; hasLastfm: boolean };
+export type Setup = {
+  sync?: { url: string; anon: string };
+  client: string;
+  hasYoutube: boolean;
+  hasLastfm: boolean;
+};
 const initial = defaults.slice(0, 15);
 const tabs = [
+  { label: "Discover", Icon: Disc3 },
   { label: "Constellation", Icon: Orbit },
   { label: "Swipe Deck", Icon: Layers },
   { label: "Explorer", Icon: Compass },
@@ -64,7 +73,10 @@ function read<T>(storage: Storage, name: string, fallback: T): T {
   }
 }
 export default function Studio(setup: Setup) {
-  const [mode, setMode] = useState<Mode>("Constellation");
+  const [mode, setMode] = useState<Mode>("Discover");
+  const [launch, sendSeeds] = useState<Seed[] | null>(null);
+  const [revision, restored] = useState(0);
+  const [home, goHome] = useState(0);
   const [panel, setPanel] = useState<Panel>("");
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState("");
@@ -342,18 +354,9 @@ export default function Studio(setup: Setup) {
     setSearch("");
     if (!reset && nodes.length >= 40) reset = true;
     const related = directory.neighbors(track);
-    const fallback =
-      related.length >= 15
-        ? []
-        : directory.leads
-            .filter((t) => t.video)
-            .map((t) => ({ t, roll: Math.random() }))
-            .sort((a, b) => a.roll - b.roll)
-            .slice(0, 15)
-            .map(({ t }) => ({ ...t, relation: "Explore another artist" }));
     const group = collections.find((c) => c.some((item) => byArtist(item) === byArtist(track)));
-    const scene = unique([...(group && group !== defaults ? group : []), ...related, ...fallback], key).map(
-      (t) => (t.video ? t : directory.byTrack.get(key(t)) || t),
+    const scene = unique([...(group && group !== defaults ? group : []), ...related], key).map((t) =>
+      t.video ? t : directory.byTrack.get(key(t)) || t,
     );
     const initialNodes = reset ? unique([track, ...scene], byArtist).slice(0, 15) : nodes;
     populate(track, scene, reset);
@@ -422,7 +425,16 @@ export default function Studio(setup: Setup) {
       sessionStorage.removeItem("cd-pending");
       setPendingList("");
       setRemote((old) => unique([...tracks, ...old], key));
-      start(tracks, false);
+      sendSeeds(
+        unique(tracks, byArtist)
+          .slice(0, 5)
+          .map((t) => ({
+            track: directory.byTrack.get(key(t)) || directory.byName.get(byArtist(t)) || t,
+            song: directory.byTrack.has(key(t)),
+          })),
+      );
+      setMode("Discover");
+      setPanel("");
       setNotice("Imported " + tracks.length + " Spotify seeds");
     } catch (e) {
       setNotice((e as Error).message);
@@ -567,7 +579,14 @@ export default function Studio(setup: Setup) {
   return (
     <main>
       <header>
-        <button className="brand" onClick={() => start(defaults, false)} aria-label="OffShuffle home">
+        <button
+          className="brand"
+          onClick={() => {
+            changeMode("Discover");
+            goHome((n) => n + 1);
+          }}
+          aria-label="OffShuffle home"
+        >
           <span className="logo">
             <Disc3 />
             <i />
@@ -576,7 +595,14 @@ export default function Studio(setup: Setup) {
         </button>
         <nav>
           {tabs.map(({ label, Icon }) => (
-            <button key={label} aria-pressed={mode === label} onClick={() => changeMode(label)}>
+            <button
+              key={label}
+              aria-pressed={mode === label}
+              onClick={() => {
+                if (label === "Discover" && mode === label) goHome((n) => n + 1);
+                changeMode(label);
+              }}
+            >
               <Icon />
               {label}
             </button>
@@ -595,8 +621,33 @@ export default function Studio(setup: Setup) {
           </button>
         </div>
       </header>
-      <section className={"stage " + (mode === "Constellation" ? "graph" : "alt")}>
-        {mode === "Constellation" ? (
+      <section
+        className={
+          "stage " + (mode === "Discover" ? "discoveryStage" : mode === "Constellation" ? "graph" : "alt")
+        }
+      >
+        <Discover
+          key={revision}
+          saveAll={(list) => {
+            setCrate((old) => unique([...list, ...old], key));
+            setNotice("Picks saved to My Crate");
+          }}
+          active={mode === "Discover"}
+          library={library}
+          ready={index.length > 0}
+          {...{ launch, home, crate, playing, current, submit, discover, save }}
+          notify={setNotice}
+          play={(list) => {
+            serial.current++;
+            setQueue(list);
+            cue(list[0]);
+          }}
+          graph={(root, list) => {
+            start([root, ...list], false);
+            setHistory([root.artist]);
+          }}
+        />
+        {mode === "Discover" ? null : mode === "Constellation" ? (
           <>
             <Graph
               key={graphId}
@@ -888,6 +939,21 @@ export default function Studio(setup: Setup) {
                 <X />
               </button>
             </div>
+            {panel === "settings" && setup.sync && (
+              <Account
+                config={setup.sync}
+                crate={crate}
+                notify={setNotice}
+                library={library}
+                add={(track) => save(track, true)}
+                restore={(tracks, taste, previous) => {
+                  setHistory(previous);
+                  localStorage.setItem("offshuffle-taste-v1", JSON.stringify(taste));
+                  setCrate(tracks);
+                  restored((v) => v + 1);
+                }}
+              />
+            )}
             {panel === "settings" ? (
               <Connections
                 {...{
