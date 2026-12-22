@@ -680,6 +680,8 @@ kbd {
   color: var(--accent);
 }
 .legend {
+  flex-wrap: wrap;
+  max-width: calc(100% - 275px);
   position: absolute;
   bottom: 29px;
   left: 32px;

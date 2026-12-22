@@ -151,7 +151,10 @@ export function Explorer({
       .map((t) => ({ t, n: rank(t) }))
       .sort((a, b) => a.n - b.n)
       .map((x) => x.t);
-    if (format === formats[0]) return playbackOrder(sorted, youtubeKey).slice(0, 15);
+    if (format === formats[0]) {
+      const ordered = playbackOrder(sorted, youtubeKey);
+      return unique([...unique(ordered, byArtist), ...ordered], key).slice(0, 15);
+    }
     return unique(sorted, byArtist)
       .slice(0, 15)
       .map((t) => ({

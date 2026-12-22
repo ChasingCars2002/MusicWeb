@@ -18,8 +18,34 @@ export type Track = {
 };
 
 export type Settings = { youtube: string; lastfm: string; spotify: string; premium?: boolean };
-export const genres = ["Psych Pop", "Indie Rock", "Electronic", "Funk & Soul", "Hip-Hop"];
-export const colors = ["#ac83ff", "#65dfc2", "#6abaff", "#ffad64", "#ff79b0"];
+export const genres = [
+  "Psych Pop",
+  "Indie Rock",
+  "Electronic",
+  "Funk & Soul",
+  "Hip-Hop",
+  "Pop",
+  "Rock & Metal",
+  "Country & Folk",
+  "Latin",
+  "Jazz & Blues",
+  "Global",
+  "Other",
+];
+export const colors = [
+  "#ac83ff",
+  "#65dfc2",
+  "#6abaff",
+  "#ffad64",
+  "#ff79b0",
+  "#ffa2ee",
+  "#fa776c",
+  "#f6cf64",
+  "#8eaaef",
+  "#ed966e",
+  "#89da80",
+  "#a5a9bc",
+];
 export const color = (track: Track) => colors[Math.max(0, genres.indexOf(track.genre))];
 const assetRoot = process.env.NEXT_PUBLIC_STATIC_SITE === "true" ? "./public/" : "/";
 export const cover = (id: number) => assetRoot + "cover-" + id + ".webp";
@@ -78,11 +104,19 @@ export function searchLibrary(list: Track[], input: string) {
     .sort((a, b) => b.rank - a.rank || Number(!!b.track.video) - Number(!!a.track.video));
 }
 export const groupFor = (tag: string) => {
-  if (/hip.hop|rap|boom bap/i.test(tag)) return genres[4];
-  if (/funk|soul|disco|r&b|jazz/i.test(tag)) return genres[3];
-  if (/electro|techno|ambient|dance|house|edm/i.test(tag)) return genres[2];
+  if (!tag) return "Other";
+  if (/latin|reggaeton|mexican|sertanejo|cumbia|salsa|bachata|brazil|pagode/i.test(tag)) return genres[8];
+  if (/afrobeats|bollywood|punjabi|filmi|desi|reggae|dancehall|bhangra/i.test(tag)) return genres[10];
+  if (/hip.hop|\brap\b|boom bap|drill|trap/i.test(tag)) return genres[4];
+  if (/jazz|blues/i.test(tag)) return genres[9];
+  if (/country|folk|bluegrass|americana/i.test(tag)) return genres[7];
+  if (/funk|soul|disco|r&b/i.test(tag)) return genres[3];
+  if (/electro|techno|ambient|house|edm|trance|dubstep|phonk|drum and bass/i.test(tag)) return genres[2];
   if (/psych|dream|synth.pop/i.test(tag)) return genres[0];
-  return genres[1];
+  if (/indie|shoegaze/i.test(tag)) return genres[1];
+  if (/rock|metal|punk|grunge|jam band/i.test(tag)) return genres[6];
+  if (/pop|idol/i.test(tag)) return genres[5];
+  return "Other";
 };
 
 // Each entry remains usable without a metadata service. Depth is an editorial

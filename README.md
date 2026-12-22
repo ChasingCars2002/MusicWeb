@@ -34,3 +34,19 @@ Search by artist or song, paste a YouTube or Spotify playlist URL, or pick a sta
 Select an artist in the constellation or press **Top 5** to play or save songs. Without a YouTube key, the panel lists up to five catalog tracks in unranked order. With a key, OffShuffle searches up to 50 embeddable music videos, checks artist credits and duration, and ranks up to five distinct titles by YouTube views. Each count belongs to the most viewed matching upload for that song. Rankings are cached for an hour to reduce API usage.
 
 Explorer ranks up to 15 matching tracks by obscurity. Narrow filters may have fewer matches. Open **My Crate** to revisit artists, export a Spotify playlist, copy YouTube links, or download Markdown and CSV. Unresolved YouTube IDs export as search links.
+
+## Artist directory
+
+The two builds load `public/artists.json` separately from the application. Type a name, track, or exact style such as **grunge**, **k-pop** or **house** into search. Select **Explore** on a style to shuffle its artists. Shared tags, especially rare ones, guide the graph. Hover over a node to see matching tags. The graph recenters on the next selection when it reaches 40 nodes.
+
+The index adds 1,951 artists and 12,736 track links before merging with the starter catalog. It contains facts extracted from the [Spotify and YouTube snapshot](https://www.kaggle.com/datasets/salvatorerastelli/spotify-and-youtube) and the [Spotify genre snapshot](https://www.kaggle.com/datasets/yamaerenay/spotify-dataset-19212020-160k-tracks), plus editorial tags. The source flags for official or licensed uploads and artist and title checks reduce mismatches. Video availability and attribution can change. Depth for imported artists is a rough estimate based on historical reach. Release years are left unknown where unavailable, so decade filters exclude those songs. The panel displays live rankings only with a YouTube key.
+
+To rebuild, run the following from the repository root with Python 3 and GitHub CLI. Only the compact index ships to browsers.
+
+```sh
+gh api repos/mehak598/Spotify-YouTube-Exploratory-Data-Analysis/git/blobs/f24bb98a5d194dee3e3830bf4284f97c35046ab3 -H 'Accept: application/vnd.github.raw+json' > /tmp/songs.csv
+gh api repos/akhopkar01/spotify-analyzed/git/blobs/ab30405cbbba2b45b6631de9dcde7e0efd5c768a -H 'Accept: application/vnd.github.raw+json' > /tmp/genres.csv
+python3 scripts/catalog.py /tmp/songs.csv /tmp/genres.csv
+```
+
+Up to 25 recent artist lookups are cached in this browser for one hour with offline fallback for seven days. Clearing site storage removes cached discoveries along with saved crates. There is no shared user database.

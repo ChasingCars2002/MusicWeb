@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, CirclePlus, ListOrdered, LoaderCircle, Play, X } from "lucide-react";
-import { api, byArtist, cover, key, normalize, Track, unique } from "@/lib/music";
+import { api, byArtist, cover, key, normalize, playbackOrder, Track, unique } from "@/lib/music";
 import type { RankedSong } from "@/lib/youtube";
 
 type Props = {
@@ -53,9 +53,14 @@ export default function TopSongs({
     };
   }, [name, enabled, youtube, attempt]);
 
-  const local = unique(
-    library.filter((t) => byArtist(t) === byArtist(artist) && !t.format && !t.title.endsWith(" top track")),
-    (t) => normalize(t.title),
+  const local = playbackOrder(
+    unique(
+      library.filter(
+        (t) => byArtist(t) === byArtist(artist) && !t.format && !t.title.endsWith(" top track"),
+      ),
+      (t) => normalize(t.title),
+    ),
+    youtube,
   ).slice(0, 5);
   const ranked = enabled && songs.length > 0;
   const tracks: Track[] = !ranked

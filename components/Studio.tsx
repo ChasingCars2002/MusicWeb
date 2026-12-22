@@ -22,7 +22,6 @@ import {
   api,
   artistQuery,
   byArtist,
-  catalog,
   collections,
   color,
   cover,
@@ -40,6 +39,7 @@ import {
   youtubeId,
 } from "@/lib/music";
 import { importSeeds, playlistId, spotifySession } from "@/lib/spotify";
+import { buildDirectory, loadDirectory } from "@/lib/directory";
 import Graph from "./Graph";
 import TopSongs from "./TopSongs";
 import Player, { Selection } from "./Player";
@@ -80,6 +80,17 @@ export default function Studio(setup: Setup) {
   const [graphId, setGraphId] = useState(0);
   const [hidden, setHidden] = useState<string[]>([]);
   const [artwork, setArtwork] = useState<Record<string, string>>({});
+  const [index, setIndex] = useState<Track[]>([]);
+  const directory = useMemo(() => buildDirectory(index), [index]);
+  useEffect(() => {
+    const controller = new AbortController();
+    loadDirectory(controller.signal)
+      .then(setIndex)
+      .catch(() => {
+        if (!controller.signal.aborted) setNotice("Expanded catalog unavailable. Using starter tracks.");
+      });
+    return () => controller.abort();
+  }, []);
   const [remote, setRemote] = useState<Track[]>([]);
   const [matches, setMatches] = useState<Track[]>([]);
   const [queue, setQueue] = useState<Track[]>(() => playbackOrder(defaults, ""));
@@ -122,16 +133,33 @@ export default function Studio(setup: Setup) {
   }, [current, selection.autoplay, mode, artwork]);
   const saved = crate.some((t) => key(t) === key(current));
   const library = useMemo(
-    () => unique([...matches, ...catalog, ...remote, ...crate], key),
-    [matches, remote, crate],
+    () => unique([...matches, ...directory.tracks, ...remote, ...crate], key),
+    [matches, directory, remote, crate],
   );
   const results = useMemo(
     () =>
-      searchLibrary([...library, ...nodes], search)
-        .slice(0, 5)
-        .map((hit) => hit.track),
+      search
+        ? unique(
+            searchLibrary([...library, ...nodes], search).map((hit) => hit.track),
+            byArtist,
+          ).slice(0, 5)
+        : [],
     [search, nodes, library],
   );
+  const sceneMatches = useMemo(() => {
+    const query = normalize(search);
+    if (query.length < 3) return [];
+    return directory.leads.filter(
+      (t) => normalize(t.genre) === query || t.tags?.some((tag) => normalize(tag) === query),
+    );
+  }, [directory, search]);
+  function startScene() {
+    const picks = sceneMatches
+      .map((t) => ({ t, roll: Math.random() }))
+      .sort((a, b) => a.roll - b.roll)
+      .map((x) => x.t);
+    start(playbackOrder(picks, settings.youtube).slice(0, 30));
+  }
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [lookingUp, setLookingUp] = useState(false);
   useEffect(() => {
@@ -141,7 +169,6 @@ export default function Studio(setup: Setup) {
     if (
       panel !== "search" ||
       artist.length < 3 ||
-      results.length >= 5 ||
       /https?:|spotify:| - /i.test(artist) ||
       results.some((t) => byArtist(t) === normalize(artist))
     )
@@ -155,7 +182,7 @@ export default function Studio(setup: Setup) {
           setSuggestions(
             data.artists
               .filter((name) => !results.some((t) => byArtist(t) === normalize(name)))
-              .slice(0, 5 - results.length),
+              .slice(0, Math.max(2, 5 - results.length)),
           );
       } catch {
         // Enter still runs full discovery if autocomplete is unavailable.
@@ -169,6 +196,13 @@ export default function Studio(setup: Setup) {
     };
   }, [panel, search, results]);
   useEffect(() => {
+    const recent = read<{ time: number; data: Discovery }[]>(localStorage, "offshuffle-scenes", []);
+    setRemote(
+      recent
+        .filter((item) => Date.now() - item.time < 7 * 86400000)
+        .flatMap(({ data }) => [...data.songs, ...data.neighbors])
+        .slice(0, 350),
+    );
     setCrate(read(localStorage, "cd-crate", []));
     setMatches(read(localStorage, "cd-video-matches", []));
     setHistory(read(localStorage, "cd-history", ["Tame Impala"]));
@@ -211,6 +245,7 @@ export default function Studio(setup: Setup) {
     setNotice(exists ? "Removed from My Crate" : "Saved to My Crate");
   }
   function cue(track: Track, autoplay = true, start = 0) {
+    if (!track.video && !track.format) track = directory.byTrack.get(key(track)) || track;
     const matched = matches.find((item) => key(item) === key(track));
     select({ track: track.linked ? track : matched || track, start, autoplay });
   }
@@ -247,7 +282,7 @@ export default function Studio(setup: Setup) {
     setHidden([]);
     setMode("Constellation");
     setShowTop(false);
-    setQueue(list);
+    setQueue([list[0], ...playbackOrder(list.slice(1), settings.youtube)]);
     setHistory([list[0].artist]);
     cue(list[0], play);
   }
@@ -262,23 +297,64 @@ export default function Studio(setup: Setup) {
         ...Object.fromEntries(newNodes.map((t) => [byArtist(t), byArtist(local)])),
       }));
       setNodes((old) => unique([...old, ...newNodes], byArtist));
-      setQueue((old) => unique([local, ...source, ...old], key));
+      setQueue((old) => unique([local, ...source, ...old], key).slice(0, 100));
       cue(local);
       setHistory((h) => [...h, local.artist].slice(-80));
     }
   }
-  function discover(artist: string) {
-    return api<Discovery>("discover", { artist, lastfm: settings.lastfm });
+  async function discover(artist: string) {
+    const id = normalize(artist);
+    const storageKey = "offshuffle-scenes";
+    const recent = read<{ id: string; time: number; data: Discovery }[]>(
+      localStorage,
+      storageKey,
+      [],
+    ).filter((item) => Date.now() - item.time < 7 * 86400000);
+    const saved = recent.find((item) => item.id === id);
+    if (saved && !settings.lastfm && Date.now() - saved.time < 3600000) return saved.data;
+    try {
+      const data = await api<Discovery>("discover", { artist, lastfm: settings.lastfm });
+      data.neighbors = data.neighbors.map((n) => ({
+        ...(directory.byName.get(byArtist(n)) || n),
+        relation: n.relation,
+      }));
+      if (data.songs.length || data.neighbors.length) {
+        try {
+          localStorage.setItem(
+            storageKey,
+            JSON.stringify(
+              [{ id, time: Date.now(), data }, ...recent.filter((item) => item.id !== id)].slice(0, 25),
+            ),
+          );
+        } catch {
+          /* Storage is optional. */
+        }
+      }
+      return data;
+    } catch (error) {
+      if (saved) return saved.data;
+      throw error;
+    }
   }
   async function explore(track: Track, reset = false) {
     setPanel("");
     setMode("Constellation");
     setSearch("");
-    const related = catalog
-      .filter((t) => t.genre === track.genre && byArtist(t) !== byArtist(track))
-      .sort((a, b) => Math.abs(a.year - track.year) - Math.abs(b.year - track.year));
+    if (!reset && nodes.length >= 40) reset = true;
+    const related = directory.neighbors(track);
+    const fallback =
+      related.length >= 15
+        ? []
+        : directory.leads
+            .filter((t) => t.video)
+            .map((t) => ({ t, roll: Math.random() }))
+            .sort((a, b) => a.roll - b.roll)
+            .slice(0, 15)
+            .map(({ t }) => ({ ...t, relation: "Explore another artist" }));
     const group = collections.find((c) => c.some((item) => byArtist(item) === byArtist(track)));
-    const scene = unique([...(group && group !== defaults ? group : []), ...related, ...defaults], key);
+    const scene = unique([...(group && group !== defaults ? group : []), ...related, ...fallback], key).map(
+      (t) => (t.video ? t : directory.byTrack.get(key(t)) || t),
+    );
     const initialNodes = reset ? unique([track, ...scene], byArtist).slice(0, 15) : nodes;
     populate(track, scene, reset);
     setShowTop(true);
@@ -311,7 +387,18 @@ export default function Studio(setup: Setup) {
             : t,
         ),
       );
-      setQueue((old) => unique([track, ...data.songs, ...data.neighbors, ...old], key));
+      setQueue((old) =>
+        unique(
+          [
+            track,
+            ...playbackOrder(
+              [...data.songs, ...data.neighbors.filter((t) => t.video), ...old],
+              settings.youtube,
+            ),
+          ],
+          key,
+        ).slice(0, 100),
+      );
     } catch {
       /* The local scene stays interactive when metadata is unavailable. */
     }
@@ -349,6 +436,7 @@ export default function Studio(setup: Setup) {
     if (playlistId(value)) return importMusic("tracks", value);
     const [match] = searchLibrary([...library, ...nodes], value);
     if (match?.rank >= 4) return explore(match.track, true);
+    if (value === search.trim() && sceneMatches.length > 1) return startScene();
     setPanel("");
     input.current?.blur();
     const video = youtubeId(value);
@@ -371,7 +459,7 @@ export default function Studio(setup: Setup) {
         if (id !== serial.current) return;
         const parts = info.title.split(/\s+[-–—]\s+/);
         const artist = parts.length > 1 ? parts.shift()! : info.artist.replace(/ - Topic$/, "");
-        const match = catalog.find((t) => byArtist(t) === normalize(artist));
+        const match = directory.byName.get(normalize(artist));
         const linked = {
           ...direct,
           artist,
@@ -386,13 +474,12 @@ export default function Studio(setup: Setup) {
       if (id !== serial.current) return;
       const { track, neighbors, songs } = response;
       setRemote((old) => unique([...songs, ...neighbors, ...old], key).slice(0, 350));
-      start(
-        unique([track, ...neighbors, ...songs, ...catalog.filter((t) => t.genre === track.genre)], key),
-      );
+      start(unique([track, ...neighbors, ...songs, ...directory.neighbors(track)], key));
       setShowTop(true);
     } catch (e) {
       if (id === serial.current) {
         if (video) setNotice("Playing the link without artist metadata.");
+        else if (match?.rank === 3) return explore(match.track, true);
         else if (value.includes(" - ")) {
           const [artist, ...title] = value.split(" - ");
           void explore(
@@ -428,17 +515,18 @@ export default function Studio(setup: Setup) {
     const deck = unique([...queue, ...library], key).filter(
       (t) => !past.includes(key(t)) && !likes.some((s) => key(s) === key(t)),
     );
-    deck.sort((a, b) => score(b) - score(a));
+    const scores = new Map(deck.map((t) => [t, score(t)]));
+    deck.sort((a, b) => scores.get(b)! - scores.get(a)!);
     setSkipped(deck.length ? past : []);
     if (!deck.length) {
       setNotice("End of deck. Starting another dig.");
-      setQueue(library);
+      setQueue(library.slice(0, 100));
       cue(library[0], true, hook ? 45 : 0);
       return;
     }
     const ordered = playbackOrder(deck, settings.youtube);
     cue(ordered[0], true, hook ? 45 : 0);
-    setQueue(ordered);
+    setQueue(ordered.slice(0, 100));
   }
   useEffect(() => {
     function keys(event: KeyboardEvent) {
@@ -579,8 +667,29 @@ export default function Studio(setup: Setup) {
                 </form>
                 {panel === "search" && (
                   <div className="menu searchMenu">
-                    <small>{search ? "Results" : "Jump to an artist"}</small>
-                    {(search ? results : defaults.slice(1, 5)).map((t) => (
+                    <small>
+                      {search
+                        ? "Results"
+                        : directory.leads.length.toLocaleString("en-US") + " artists in the catalog"}
+                    </small>
+                    {sceneMatches.length > 1 && (
+                      <button onClick={startScene}>
+                        <Shuffle />
+                        <span>
+                          Explore {search.trim()}
+                          <em>{sceneMatches.length} artists · Shuffle scene</em>
+                        </span>
+                        <ArrowRight />
+                      </button>
+                    )}
+                    {(search
+                      ? results
+                      : index.length
+                        ? ["Radiohead", "Beyoncé", "Nirvana", "Dave Matthews Band"].flatMap(
+                            (name) => directory.byName.get(normalize(name)) || [],
+                          )
+                        : defaults.slice(1, 5)
+                    ).map((t) => (
                       <button key={key(t)} onClick={() => explore(t, true)}>
                         <img
                           src={t.portrait || t.cover}
@@ -614,7 +723,10 @@ export default function Studio(setup: Setup) {
                       </button>
                     )}
                     {!search && (
-                      <p>Search by artist or track, or paste a YouTube video or Spotify playlist link.</p>
+                      <p>
+                        Try an artist, song or genre like “grunge”. You can also paste a YouTube or Spotify
+                        playlist link.
+                      </p>
                     )}
                   </div>
                 )}
@@ -635,7 +747,14 @@ export default function Studio(setup: Setup) {
                     {seeds.map((s, i) => (
                       <button
                         key={s}
-                        onClick={() => start(playbackOrder(collections[i + 1], settings.youtube))}
+                        onClick={() =>
+                          start(
+                            playbackOrder(
+                              collections[i + 1].map((t) => directory.byTrack.get(key(t)) || t),
+                              settings.youtube,
+                            ),
+                          )
+                        }
                       >
                         <img src={cover(i + 1)} alt="" />
                         {s}
@@ -664,7 +783,9 @@ export default function Studio(setup: Setup) {
               <button
                 className="floating random"
                 aria-label="Surprise me"
-                onClick={() => explore(library[Math.floor(Math.random() * library.length)], true)}
+                onClick={() =>
+                  explore(directory.leads[Math.floor(Math.random() * directory.leads.length)], true)
+                }
               >
                 <Shuffle />
                 <span>Surprise me</span>
