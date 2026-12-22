@@ -785,7 +785,16 @@ kbd {
   padding: 12px 15px 18px;
 }
 .videoState a {
-  min-width: 60%;
+  min-width: 55%;
+}
+.videoMatch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+.videoMatch button {
+  color: var(--accent);
 }
 .spin {
   animation: spin 1s infinite linear;

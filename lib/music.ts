@@ -28,6 +28,8 @@ export const seeds = [
   "Indie Funk & Nu-Disco",
   "Underground Electronic",
   "Classic Rock & Psych",
+  "Jam Bands & Acoustic Rock",
+  "Alt-Pop & Indie Soul",
 ];
 export const formats = ["Studio tracks", "Live sessions", "Albums & mixes"];
 export const key = (t: Track) => [t.artist, t.title, t.format || formats[0]].join("::").toLowerCase();
@@ -47,6 +49,34 @@ export function unique<T>(items: T[], id: (item: T) => string) {
   });
 }
 export const byArtist = (track: Track) => normalize(track.artist);
+
+const aliases = new Map([
+  ["dmb", "Dave Matthews Band"],
+  ["remiwolfe", "Remi Wolf"],
+]);
+export function artistQuery(input: string) {
+  const trimmed = input.trim();
+  return aliases.get(normalize(trimmed)) || trimmed;
+}
+
+export function searchLibrary(list: Track[], input: string) {
+  const query = normalize(artistQuery(input));
+  if (!query) return [];
+  return unique(list, key)
+    .map((track) => {
+      const artist = byArtist(track);
+      const title = normalize(track.title);
+      let rank = 0;
+      if (artist === query) rank = 5;
+      else if (artist + title === query || title === query) rank = 4;
+      else if (artist.startsWith(query)) rank = 3;
+      else if (artist.includes(query)) rank = 2;
+      else if ((artist + title).includes(query)) rank = 1;
+      return { track, rank };
+    })
+    .filter((match) => match.rank)
+    .sort((a, b) => b.rank - a.rank || Number(!!b.track.video) - Number(!!a.track.video));
+}
 export const groupFor = (tag: string) => {
   if (/hip.hop|rap|boom bap/i.test(tag)) return genres[4];
   if (/funk|soul|disco|r&b|jazz/i.test(tag)) return genres[3];
@@ -213,6 +243,40 @@ const records: Entry[][] = [
     ["Roxy Music", "More Than This", 1982, 1, 38],
     ["Steely Dan", "Do It Again", 1972, 1, 32],
   ],
+  [
+    ["Dave Matthews Band", "Crash Into Me", 1996, 1, 18, "k7in-9E3ImQ"],
+    ["John Mayer", "Waiting on the World to Change", 2006, 1, 16, "oBIxScJ5rlY"],
+    ["Blues Traveler", "Run-Around", 1994, 1, 41, "ousaiByU1ko"],
+    ["Phish", "Free", 1996, 1, 49],
+    ["Jack Johnson", "Better Together", 2005, 1, 26],
+    ["Counting Crows", "Mr. Jones", 1993, 1, 23, "-oqAU5VxFWs"],
+    ["Ben Harper", "Steal My Kisses", 1999, 3, 40],
+    ["Guster", "Satellite", 2006, 1, 55],
+    ["O.A.R.", "Shattered (Turn the Car Around)", 2008, 1, 48],
+    ["Hootie & the Blowfish", "Let Her Cry", 1994, 1, 32, "1aVHLL5egRY"],
+    ["Dispatch", "The General", 1997, 1, 58],
+    ["The String Cheese Incident", "Colorado Bluebird Sky", 2014, 1, 78],
+    ["Widespread Panic", "Ain’t Life Grand", 1994, 1, 66],
+    ["Béla Fleck and the Flecktones", "The Sinister Minister", 1990, 3, 72],
+    ["Goose", "Hungersite", 2022, 1, 60],
+  ],
+  [
+    ["Remi Wolf", "Photo ID", 2020, 3, 39, "9HM8VSkH0LU"],
+    ["Dominic Fike", "3 Nights", 2018, 1, 26, "OWKzRngush4"],
+    ["BENEE", "Supalonely", 2019, 0, 32, "Rb6Scz-5YOs"],
+    ["Chappell Roan", "Red Wine Supernova", 2023, 0, 14, "VS6ixn2berk"],
+    ["Rex Orange County", "Loving Is Easy", 2017, 3, 35, "39IU7ADaXmQ"],
+    ["Clairo", "Sofia", 2019, 1, 28, "L9l8zCOwEII"],
+    ["Rina Sawayama", "XS", 2020, 0, 43],
+    ["Omar Apollo", "Evergreen", 2022, 3, 33],
+    ["PinkPantheress", "Pain", 2021, 2, 26],
+    ["Lava La Rue", "Magpie", 2022, 3, 78],
+    ["Dora Jar", "Multiply", 2021, 0, 74],
+    ["Yaeji", "Raingurl", 2017, 2, 52],
+    ["Faye Webster", "Kingston", 2018, 1, 38],
+    ["Arlo Parks", "Eugene", 2020, 3, 48],
+    ["Biig Piig", "Feels Right", 2020, 2, 63],
+  ],
 ];
 export const collections: Track[][] = records.map((list, set) =>
   list.map(([artist, title, year, genre, depth, video, duration], i) => ({
@@ -224,13 +288,18 @@ export const collections: Track[][] = records.map((list, set) =>
     video,
     duration,
     cover: cover(set || [0, 5, 6, 4, 7, 2, 6, 3, 4, 7, 8, 2, 3, 6, 7, 8][i] || (i > 15 ? 5 + (i % 4) : 0)),
-    portrait: !set && i < 16 ? assetRoot + "artist-" + i + ".webp" : undefined,
+    portrait:
+      !set && i < 16
+        ? assetRoot + "artist-" + i + ".webp"
+        : video
+          ? "https://i.ytimg.com/vi/" + video + "/hqdefault.jpg"
+          : undefined,
   })),
 );
 // Pages has no keyless server search. Prioritize immediately playable tracks.
 export function playbackOrder(list: Track[], youtubeKey: string) {
   if (process.env.NEXT_PUBLIC_STATIC_SITE !== "true" || youtubeKey) return list;
-  return [...list.filter(t => t.video), ...list.filter(t => !t.video)];
+  return [...list.filter((t) => t.video), ...list.filter((t) => !t.video)];
 }
 export const catalog = collections.flat();
 export const defaults = collections[0];

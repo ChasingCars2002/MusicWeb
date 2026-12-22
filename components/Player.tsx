@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { premiumDevice } from "@/lib/premium";
 import { playSpotify } from "@/lib/spotify";
-import { cover, resolve, Track, youtubeLink } from "@/lib/music";
+import { cover, resolve, Track, youtubeId, youtubeLink } from "@/lib/music";
 
 export type Selection = { track: Track; start: number; autoplay: boolean };
 type Props = {
@@ -37,6 +37,8 @@ type Props = {
   shuffle: boolean;
   toggleShuffle: () => void;
   onResolved: (source: Track, result: Track) => void;
+  onMatch: (video: string) => void;
+  openConnections: () => void;
   command: number;
 };
 
@@ -82,6 +84,8 @@ export default function Player({
   shuffle,
   toggleShuffle,
   onResolved,
+  onMatch,
+  openConnections,
   command,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
@@ -93,6 +97,7 @@ export default function Player({
   const [repeat, setRepeat] = useState(false);
   const [loadingTrack, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [link, setLink] = useState("");
   const [retrySearch, setRetrySearch] = useState(false);
   const [resolved, setResolved] = useState(selection.track);
   const generation = useRef(0);
@@ -223,6 +228,7 @@ export default function Player({
   }
   useEffect(() => {
     setRetrySearch(false);
+    setLink("");
     setDuration(track.duration || 0);
     setElapsed(start);
     setResolved(track);
@@ -320,7 +326,29 @@ export default function Player({
             <a href={youtubeLink(resolved)} target="_blank" rel="noreferrer">
               Open YouTube <ExternalLink />
             </a>
-            <button onClick={() => play(elapsed)}>Retry</button>
+            {!useSpotify && !resolved.video && !youtube ? (
+              <button onClick={openConnections}>Connections</button>
+            ) : (
+              <button onClick={() => play(elapsed)}>Retry</button>
+            )}
+            {!useSpotify && (!resolved.video || retrySearch) && (
+              <form
+                className="videoMatch"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const id = youtubeId(link.trim());
+                  if (id) onMatch(id);
+                }}
+              >
+                <input
+                  value={link}
+                  onChange={(event) => setLink(event.target.value)}
+                  aria-label="YouTube link for this track"
+                  placeholder="Paste a YouTube link"
+                />
+                <button disabled={!youtubeId(link.trim())}>Save &amp; play</button>
+              </form>
+            )}
           </div>
         )}
       </section>

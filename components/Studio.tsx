@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import {
   api,
+  artistQuery,
   byArtist,
   catalog,
   collections,
@@ -30,6 +31,7 @@ import {
   key,
   normalize,
   playbackOrder,
+  searchLibrary,
   seeds,
   Settings,
   Track,
@@ -76,7 +78,8 @@ export default function Studio(setup: Setup) {
   const [hidden, setHidden] = useState<string[]>([]);
   const [artwork, setArtwork] = useState<Record<string, string>>({});
   const [remote, setRemote] = useState<Track[]>([]);
-  const [queue, setQueue] = useState<Track[]>(() => playbackOrder(defaults, ''));
+  const [matches, setMatches] = useState<Track[]>([]);
+  const [queue, setQueue] = useState<Track[]>(() => playbackOrder(defaults, ""));
   const [playing, setPlaying] = useState(false);
   const [command, setCommand] = useState(0);
   const [selection, select] = useState<Selection>({ track: defaults[0], start: 0, autoplay: false });
@@ -115,18 +118,56 @@ export default function Studio(setup: Setup) {
     };
   }, [current, selection.autoplay, mode, artwork]);
   const saved = crate.some((t) => key(t) === key(current));
-  const library = useMemo(() => unique([...remote, ...catalog], key), [remote]);
+  const library = useMemo(
+    () => unique([...matches, ...catalog, ...remote, ...crate], key),
+    [matches, remote, crate],
+  );
   const results = useMemo(
     () =>
-      search.trim()
-        ? unique([...nodes, ...library], key)
-            .filter((t) => normalize(t.artist + " " + t.title).includes(normalize(search)))
-            .slice(0, 5)
-        : [],
+      searchLibrary([...library, ...nodes], search)
+        .slice(0, 5)
+        .map((hit) => hit.track),
     [search, nodes, library],
   );
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [lookingUp, setLookingUp] = useState(false);
+  useEffect(() => {
+    setSuggestions([]);
+    setLookingUp(false);
+    const artist = artistQuery(search);
+    if (
+      panel !== "search" ||
+      artist.length < 3 ||
+      results.length >= 5 ||
+      /https?:|spotify:| - /i.test(artist) ||
+      results.some((t) => byArtist(t) === normalize(artist))
+    )
+      return;
+    let active = true;
+    setLookingUp(true);
+    const timer = setTimeout(async () => {
+      try {
+        const data = await api<{ artists: string[] }>("discover", { artist, suggest: true });
+        if (active)
+          setSuggestions(
+            data.artists
+              .filter((name) => !results.some((t) => byArtist(t) === normalize(name)))
+              .slice(0, 5 - results.length),
+          );
+      } catch {
+        // Enter still runs full discovery if autocomplete is unavailable.
+      } finally {
+        if (active) setLookingUp(false);
+      }
+    }, 500);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [panel, search, results]);
   useEffect(() => {
     setCrate(read(localStorage, "cd-crate", []));
+    setMatches(read(localStorage, "cd-video-matches", []));
     setHistory(read(localStorage, "cd-history", ["Tame Impala"]));
     setSettings(read(sessionStorage, "cd-settings", settings));
     setConnected(!!spotifySession());
@@ -148,11 +189,12 @@ export default function Studio(setup: Setup) {
     try {
       localStorage.setItem("cd-crate", JSON.stringify(crate));
       localStorage.setItem("cd-history", JSON.stringify(history));
+      localStorage.setItem("cd-video-matches", JSON.stringify(matches));
       sessionStorage.setItem("cd-settings", JSON.stringify(settings));
     } catch {
       setNotice("Storage unavailable. Changes will only last until reload.");
     }
-  }, [ready, crate, history, settings]);
+  }, [ready, crate, history, settings, matches]);
   useEffect(() => {
     if (!notice) return;
     const id = setTimeout(() => setNotice(""), 3800);
@@ -166,7 +208,8 @@ export default function Studio(setup: Setup) {
     setNotice(exists ? "Removed from My Crate" : "Saved to My Crate");
   }
   function cue(track: Track, autoplay = true, start = 0) {
-    select({ track, start, autoplay });
+    const matched = matches.find((item) => key(item) === key(track));
+    select({ track: matched || track, start, autoplay });
   }
   function step(delta: number) {
     const i = queue.findIndex((t) => key(t) === key(current));
@@ -230,7 +273,7 @@ export default function Studio(setup: Setup) {
     const related = catalog
       .filter((t) => t.genre === track.genre && byArtist(t) !== byArtist(track))
       .sort((a, b) => Math.abs(a.year - track.year) - Math.abs(b.year - track.year));
-    const group = collections.find((c) => c.includes(track));
+    const group = collections.find((c) => c.some((item) => byArtist(item) === byArtist(track)));
     const scene = unique([...(group && group !== defaults ? group : []), ...related, ...defaults], key);
     const initialNodes = reset ? unique([track, ...scene], byArtist).slice(0, 15) : nodes;
     populate(track, scene, reset);
@@ -239,7 +282,7 @@ export default function Studio(setup: Setup) {
     try {
       const data = await discover(track.artist);
       if (id !== serial.current) return;
-      if (track.title.endsWith(" top track") && data.songs.length) {
+      if (!track.linked && track.title.endsWith(" top track") && data.songs.length) {
         track = data.track;
         cue(track);
       }
@@ -296,16 +339,11 @@ export default function Studio(setup: Setup) {
     }
   }
   async function submit(phrase: string) {
-    const value = phrase.trim();
+    const value = artistQuery(phrase);
     if (!value) return;
     if (playlistId(value)) return importMusic("tracks", value);
-    const known = library.find(
-      (t) =>
-        byArtist(t) === normalize(value) ||
-        normalize(t.artist + t.title) === normalize(value) ||
-        normalize(t.title) === normalize(value),
-    );
-    if (known) return explore(known, true);
+    const [match] = searchLibrary([...library, ...nodes], value);
+    if (match?.rank >= 4) return explore(match.track, true);
     setPanel("");
     input.current?.blur();
     const video = youtubeId(value);
@@ -518,7 +556,14 @@ export default function Studio(setup: Setup) {
                     <small>{search ? "Results" : "Jump to an artist"}</small>
                     {(search ? results : defaults.slice(1, 5)).map((t) => (
                       <button key={key(t)} onClick={() => explore(t, true)}>
-                        <img src={t.portrait || t.cover} alt="" />
+                        <img
+                          src={t.portrait || t.cover}
+                          alt=""
+                          onError={(e) => {
+                            if (e.currentTarget.getAttribute("src") !== t.cover)
+                              e.currentTarget.src = t.cover;
+                          }}
+                        />
                         <span>
                           {t.artist}
                           <em>{t.title}</em>
@@ -526,6 +571,17 @@ export default function Studio(setup: Setup) {
                         <ArrowRight />
                       </button>
                     ))}
+                    {suggestions.map((name) => (
+                      <button key={name} onClick={() => submit(name)}>
+                        <Disc3 />
+                        <span>
+                          {name}
+                          <em>MusicBrainz</em>
+                        </span>
+                        <ArrowRight />
+                      </button>
+                    ))}
+                    {lookingUp && <p role="status">Looking for artists…</p>}
                     {search && (
                       <button onClick={() => submit(search)}>
                         <Search /> Search for “{search.slice(0, 36)}”
@@ -551,7 +607,10 @@ export default function Studio(setup: Setup) {
                   <div className="menu seeds">
                     <small>Starter seeds</small>
                     {seeds.map((s, i) => (
-                      <button key={s} onClick={() => start(playbackOrder(collections[i + 1], settings.youtube))}>
+                      <button
+                        key={s}
+                        onClick={() => start(playbackOrder(collections[i + 1], settings.youtube))}
+                      >
                         <img src={cover(i + 1)} alt="" />
                         {s}
                         <ArrowRight />
@@ -641,6 +700,14 @@ export default function Studio(setup: Setup) {
         saved={saved}
         youtube={settings.youtube}
         onResolved={resolved}
+        onMatch={(video) => {
+          const track = { ...current, video, linked: true };
+          setMatches((old) => unique([track, ...old], key));
+          resolved(current, track);
+          select({ ...selection, track, autoplay: true });
+          setNotice("YouTube link saved for this track");
+        }}
+        openConnections={() => setPanel("settings")}
         shuffle={shuffle}
         toggleShuffle={() => setShuffle(!shuffle)}
         save={() => save(queue.find((t) => key(t) === key(current)) || current)}

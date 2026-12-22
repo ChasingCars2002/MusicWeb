@@ -26,6 +26,17 @@ const depth = (listeners: number) =>
   Math.min(99, Math.max(1, Math.round(130 - 17 * Math.log10(listeners + 1))));
 const local = (artist: string) => catalog.find((t) => byArtist(t) === normalize(artist));
 
+async function suggestArtists(input: string) {
+  // Keep Lucene syntax out of user input. Prefix only the word still being typed.
+  const words = input.toLowerCase().match(/[\p{L}\p{N}]+/gu);
+  if (!words?.length) return [];
+  const query = "artist:(" + words.join(" AND ") + "*)";
+  const result = await json<{ artists: MBArtist[] }>(
+    musicbrainz + "?fmt=json&limit=8&query=" + encode(query),
+  );
+  return unique(result.artists, (artist) => normalize(artist.name)).map((artist) => artist.name);
+}
+
 async function metadata(name: string) {
   const response = await json<{ artists: MBArtist[] }>(
     musicbrainz + "?fmt=json&limit=3&query=" + encode('artist:"' + name.replace(/["\\]/g, "") + '"'),
@@ -80,6 +91,10 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => null);
   const name = clean(body?.artist);
   if (!name) return failure("Enter an artist name.");
+  if (body.suggest) {
+    const artists = await suggestArtists(name).catch(() => []);
+    return Response.json({ artists });
+  }
   if (body.artwork) {
     try {
       const query =
@@ -139,6 +154,24 @@ export async function POST(req: Request) {
         ? Math.max(1, 100 - Math.round(track.rank / 10000))
         : base.depth,
   }));
+  // On static hosting Deezer may block cross-origin requests. MusicBrainz
+  // recordings supply song titles even when the artist has no local entry.
+  if (!songs.length && !known && mb?.artist.id) {
+    type Recording = { title: string; "first-release-date"?: string; length?: number };
+    const results = await json<{ recordings: Recording[] }>(
+      "https://musicbrainz.org/ws/2/recording/?fmt=json&limit=20&query=" +
+        encode("arid:" + mb.artist.id + " AND primarytype:single"),
+    ).catch(() => null);
+    const recordings = unique(results?.recordings || [], (r) => normalize(r.title));
+    for (const recording of recordings) {
+      songs.push({
+        ...base,
+        title: recording.title,
+        year: parseInt(recording["first-release-date"] || "0") || 0,
+        duration: recording.length ? Math.round(recording.length / 1000) : undefined,
+      });
+    }
+  }
   const related: Neighbor[] = [
     ...(similar?.similarartists?.artist || []).map((a) => ({
       name: a.name,

@@ -90,7 +90,7 @@ export async function POST(req: Request) {
     }
     if (!query) return failure("Enter an artist or track.");
     if (typeof window !== "undefined" && !key) {
-      return failure("Open this search on YouTube or add a YouTube key in Connections for in-app search.");
+      return failure("Find the video on YouTube and paste its link below, or add a key in Connections.");
     }
     return Response.json(
       await cached(JSON.stringify([query, key, format]), () => lookup(query, key, format)),
