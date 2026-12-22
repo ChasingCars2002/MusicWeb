@@ -1,57 +1,34 @@
-# The Music Web
+# CrateDigger
 
-An interactive graph-based music discovery app. Seed an artist and Claude generates
-similar artists as an ever-growing force-directed web. Every connection is typed by
-*why* it exists — sonic, emotional, lineage, or surprise — so the graph itself becomes
-a map of how music relates.
+CrateDigger is a Next.js App Router app for exploring artists in a D3 constellation, swiping through tracks and building playlists. It starts with a curated catalog and four genre seeds. The crate and recent discovery history are saved in local storage.
 
-## How it works
+## Public site
 
-- Start from one artist → get 6 connected artists (5 kindred + 1 deliberate "surprise" leap)
-- Click any node to expand it → the web grows
-- Every edge is colored by its similarity dimension:
-  - **Sonic** `#4FA3FF` — how they sound
-  - **Emotional** `#FFB347` — shared emotional territory
-  - **Lineage** `#5BD9A3` — influence and descent
-  - **Surprise** `#B07CFF` (dashed) — an unexpected leap across genre or era
-- Rich detail panel: top 3 albums, essential entry-point track, hooks, era, tags
-- Legend chips double as dimension filters; "✦ Surprise me" expands a random
-  unexpanded node (preferring surprise leaps); breadcrumb trail tracks how far you've wandered
+[Open CrateDigger](https://chasingcars2002.github.io/MusicWeb/). GitHub Pages serves the repository root. Run `npm run build:site` after changing the app and publish `index.html`, `site/app.js`, `site/app.css` and the original artwork under `public/` with your source changes.
 
-## Stack
+This build runs in the visitor’s browser. It uses curated YouTube IDs, pasted videos, and search links. Enter a personal YouTube Data API key in Connections for in-app search. Spotify PKCE uses the full site URL above as its redirect URI, including the trailing slash. MusicBrainz and optional Last.fm requests go directly to their providers. Deezer availability depends on browser cross-origin permissions. The Next.js version below includes the server proxy and keyless search helper.
 
-- Next.js (App Router) + TypeScript, React 18
-- D3.js force-directed graph
-- Anthropic SDK (`@anthropic-ai/sdk`) on a server route at `/api/similar`
-  using structured outputs for guaranteed-valid JSON
+## Run locally
 
-## Setup
+Use Node 24 and npm. Run the following from the checkout.
 
-```bash
-npm install
-
-# .env.local
-ANTHROPIC_API_KEY=sk-ant-...
-
-npm run dev
+```sh
+npm ci
+npm run dev -- --hostname 127.0.0.1
 ```
 
-Open http://localhost:3000, type an artist, and start wandering.
+Open http://127.0.0.1:3000. Use `NODE_USE_ENV_PROXY=1` when the machine requires an HTTP proxy. Run `npm run typecheck` to check types. Stop the development server before `npm run build`, then use `npm start` for production.
 
-## Deploy
+## Connections
 
-Push to GitHub, import the repo in [Vercel](https://vercel.com), and add
-`ANTHROPIC_API_KEY` in the project's environment variables. The API key lives
-server-side only — it is never exposed to the client.
+All integrations are optional. Add the variables in `.env.local` before startup, or enter your own values under Connections for the current browser session.
 
-## Architecture
+- **YouTube** plays full videos in the official visible iframe. Direct links and curated IDs can play immediately. Other tracks use server-side search. The keyless lookup depends on public YouTube results and can fail on restricted networks. A `YOUTUBE_API_KEY` with YouTube Data API v3 enabled makes API search the first choice. Region, embedding and autoplay restrictions still apply. Use the player’s direct link if a video cannot play here.
+- **Spotify** uses authorization code with PKCE. Register a Web API app with the exact callback shown in Connections, for example `http://127.0.0.1:3000/callback`. Use HTTPS on a deployed domain. Set `SPOTIFY_CLIENT_ID` or enter the public client ID in Connections. The browser keeps tokens in session storage. Import top artists, liked tracks or an accessible playlist. Spotify controls playlist access by account and app mode. Exports match artists and song names, skip unavailable tracks and show the count. Enable Spotify playback in Connections for Premium studio playback.
+- **Metadata** comes from the Deezer public API, MusicBrainz and optionally Last.fm with `LASTFM_API_KEY`. Server caches are in memory for an hour. MusicBrainz requests are spaced by at least one second per process. The local catalog uses editorial obscurity estimates, generated artist illustrations and cover art when metadata is unavailable. Live discovery can use Last.fm listeners and Deezer rank.
 
-```
-/app
-  /api/similar/route.ts   ← server route, calls the Anthropic API
-  /page.tsx               ← client component with the D3 graph
-  /layout.tsx             ← fonts (Space Grotesk + Playfair Display)
-  /globals.css            ← theme, scrollbars, reduced-motion support
-/lib
-  /types.ts               ← ArtistNode, ArtistLink, Dim, payload types
-```
+## Controls
+
+Search by artist or song, paste a YouTube or Spotify playlist URL, or pick a starter seed. Drag artists, pan, scroll to zoom, and click to play and expand. The genre legend filters the graph. In Swipe Deck use **J / ←** to skip, **L / →** to save, **Space** for playback, and **↑** for the artist graph. Toggle the 45-second hook to start at the beginning.
+
+Explorer ranks up to 15 matching tracks by obscurity. Narrow filters may have fewer matches. Open **My Crate** to revisit artists, export a Spotify playlist, copy YouTube links, or download Markdown and CSV. Unresolved YouTube IDs export as search links.

@@ -1,0 +1,707 @@
+"use client";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Orbit,
+  Layers,
+  Compass,
+  Settings as Gear,
+  Search,
+  ChevronDown,
+  Shuffle,
+  Box,
+  X,
+  ArrowRight,
+  Check,
+  LoaderCircle,
+  Disc3,
+  Sprout,
+  SlidersHorizontal,
+} from "lucide-react";
+import {
+  api,
+  byArtist,
+  catalog,
+  collections,
+  color,
+  cover,
+  defaults,
+  formats,
+  genres,
+  key,
+  normalize,
+  playbackOrder,
+  seeds,
+  Settings,
+  Track,
+  unique,
+  youtubeId,
+} from "@/lib/music";
+import { importSeeds, playlistId, spotifySession } from "@/lib/spotify";
+import Graph from "./Graph";
+import Player, { Selection } from "./Player";
+import { Connections, Crate } from "./Panels";
+import { Deck, Explorer } from "./Modes";
+
+type Mode = "Constellation" | "Swipe Deck" | "Explorer";
+type Panel = "crate" | "settings" | "queue" | "seeds" | "filters" | "search" | "";
+type Discovery = { track: Track; neighbors: Track[]; songs: Track[] };
+export type Setup = { client: string; hasYoutube: boolean; hasLastfm: boolean };
+const initial = defaults.slice(0, 15);
+const tabs = [
+  { label: "Constellation", Icon: Orbit },
+  { label: "Swipe Deck", Icon: Layers },
+  { label: "Explorer", Icon: Compass },
+] as const;
+function read<T>(storage: Storage, name: string, fallback: T): T {
+  try {
+    return JSON.parse(storage.getItem(name) || "null") ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+export default function Studio(setup: Setup) {
+  const [mode, setMode] = useState<Mode>("Constellation");
+  const [panel, setPanel] = useState<Panel>("");
+  const [search, setSearch] = useState("");
+  const [busy, setBusy] = useState("");
+  const [notice, setNotice] = useState("");
+  const [ready, setReady] = useState(false);
+  const [settings, setSettings] = useState<Settings>({ youtube: "", lastfm: "", spotify: setup.client });
+  const [connected, setConnected] = useState(false);
+  const [crate, setCrate] = useState<Track[]>([]);
+  const [history, setHistory] = useState<string[]>(["Tame Impala"]);
+  const [nodes, setNodes] = useState(initial);
+  const [parents, setParents] = useState<Record<string, string>>({});
+  const [graphId, setGraphId] = useState(0);
+  const [hidden, setHidden] = useState<string[]>([]);
+  const [artwork, setArtwork] = useState<Record<string, string>>({});
+  const [remote, setRemote] = useState<Track[]>([]);
+  const [queue, setQueue] = useState<Track[]>(() => playbackOrder(defaults, ''));
+  const [playing, setPlaying] = useState(false);
+  const [command, setCommand] = useState(0);
+  const [selection, select] = useState<Selection>({ track: defaults[0], start: 0, autoplay: false });
+  const [shuffle, setShuffle] = useState(false);
+  const [hook, setHook] = useState(true);
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const [pendingList, setPendingList] = useState("");
+  const serial = useRef(0);
+  const input = useRef<HTMLInputElement>(null);
+  const current = selection.track;
+  const display = artwork[key(current)] ? { ...current, cover: artwork[key(current)] } : current;
+  useEffect(() => {
+    if (
+      !current.cover.startsWith("/") ||
+      artwork[key(current)] ||
+      (!selection.autoplay && mode !== "Swipe Deck")
+    )
+      return;
+    const controller = new AbortController();
+    const delay = setTimeout(() => {
+      fetch("/api/discover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({ artist: current.artist, artwork: current.title }),
+      })
+        .then((r) => r.json())
+        .then((data) => {
+          if (data.cover) setArtwork((old) => ({ ...old, [key(current)]: data.cover }));
+        })
+        .catch(() => {});
+    }, 350);
+    return () => {
+      clearTimeout(delay);
+      controller.abort();
+    };
+  }, [current, selection.autoplay, mode, artwork]);
+  const saved = crate.some((t) => key(t) === key(current));
+  const library = useMemo(() => unique([...remote, ...catalog], key), [remote]);
+  const results = useMemo(
+    () =>
+      search.trim()
+        ? unique([...nodes, ...library], key)
+            .filter((t) => normalize(t.artist + " " + t.title).includes(normalize(search)))
+            .slice(0, 5)
+        : [],
+    [search, nodes, library],
+  );
+  useEffect(() => {
+    setCrate(read(localStorage, "cd-crate", []));
+    setHistory(read(localStorage, "cd-history", ["Tame Impala"]));
+    setSettings(read(sessionStorage, "cd-settings", settings));
+    setConnected(!!spotifySession());
+    const status = new URLSearchParams(location.search).get("spotify");
+    if (status) {
+      window.history.replaceState({}, "", location.pathname);
+      setNotice(
+        status === "connected"
+          ? "Spotify connected"
+          : "Could not connect Spotify. Check the client ID and redirect URI.",
+      );
+      setPendingList(sessionStorage.getItem("cd-pending") || "");
+      setPanel("settings");
+    }
+    setReady(true);
+  }, []);
+  useEffect(() => {
+    if (!ready) return;
+    try {
+      localStorage.setItem("cd-crate", JSON.stringify(crate));
+      localStorage.setItem("cd-history", JSON.stringify(history));
+      sessionStorage.setItem("cd-settings", JSON.stringify(settings));
+    } catch {
+      setNotice("Storage unavailable. Changes will only last until reload.");
+    }
+  }, [ready, crate, history, settings]);
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(""), 3800);
+    return () => clearTimeout(id);
+  }, [notice]);
+  function save(track: Track, onlyAdd = false) {
+    if (artwork[key(track)]) track = { ...track, cover: artwork[key(track)] };
+    const exists = crate.some((t) => key(t) === key(track));
+    if (exists && onlyAdd) return;
+    setCrate(exists ? crate.filter((t) => key(t) !== key(track)) : [track, ...crate]);
+    setNotice(exists ? "Removed from My Crate" : "Saved to My Crate");
+  }
+  function cue(track: Track, autoplay = true, start = 0) {
+    select({ track, start, autoplay });
+  }
+  function step(delta: number) {
+    const i = queue.findIndex((t) => key(t) === key(current));
+    serial.current++;
+    setBusy("");
+    const move =
+      shuffle && delta > 0 ? 1 + Math.floor(Math.random() * Math.max(1, queue.length - 1)) : delta;
+    cue(
+      queue[(Math.max(i, 0) + move + queue.length) % queue.length],
+      true,
+      mode === "Swipe Deck" && hook ? 45 : 0,
+    );
+  }
+  function resolved(source: Track, result: Track) {
+    if (source === result) return;
+    const replace = (list: Track[]) =>
+      list.map((t) => (key(t) === key(source) ? { ...t, video: result.video } : t));
+    setQueue(replace);
+    setCrate(replace);
+  }
+  function toggleGenre(g: string) {
+    setHidden((old) => (old.includes(g) ? old.filter((item) => item !== g) : [...old, g]));
+  }
+  function start(list: Track[], play = true) {
+    serial.current++;
+    setBusy("");
+    setPanel("");
+    setSearch("");
+    setNodes(unique(list, byArtist).slice(0, 15));
+    setParents({});
+    setGraphId((n) => n + 1);
+    setHidden([]);
+    setMode("Constellation");
+    setQueue(list);
+    setHistory([list[0].artist]);
+    cue(list[0], play);
+  }
+  function populate(local: Track, source: Track[], reset: boolean) {
+    const additions = unique(source, byArtist).filter((t) => byArtist(t) !== byArtist(local));
+    if (reset) {
+      start(unique([local, ...additions, ...source], key));
+    } else {
+      const newNodes = additions.filter((t) => !nodes.some((n) => byArtist(n) === byArtist(t))).slice(0, 4);
+      setParents((old) => ({
+        ...old,
+        ...Object.fromEntries(newNodes.map((t) => [byArtist(t), byArtist(local)])),
+      }));
+      setNodes((old) => unique([...old, ...newNodes], byArtist));
+      setQueue((old) => unique([local, ...source, ...old], key));
+      cue(local);
+      setHistory((h) => [...h, local.artist].slice(-80));
+    }
+  }
+  function discover(artist: string) {
+    return api<Discovery>("discover", { artist, lastfm: settings.lastfm });
+  }
+  async function explore(track: Track, reset = false) {
+    setPanel("");
+    setMode("Constellation");
+    setSearch("");
+    const related = catalog
+      .filter((t) => t.genre === track.genre && byArtist(t) !== byArtist(track))
+      .sort((a, b) => Math.abs(a.year - track.year) - Math.abs(b.year - track.year));
+    const group = collections.find((c) => c.includes(track));
+    const scene = unique([...(group && group !== defaults ? group : []), ...related, ...defaults], key);
+    const initialNodes = reset ? unique([track, ...scene], byArtist).slice(0, 15) : nodes;
+    populate(track, scene, reset);
+    const id = ++serial.current;
+    setBusy("");
+    try {
+      const data = await discover(track.artist);
+      if (id !== serial.current) return;
+      if (track.title.endsWith(" top track") && data.songs.length) {
+        track = data.track;
+        cue(track);
+      }
+      setRemote((old) => unique([...data.songs, ...data.neighbors, ...old], key).slice(0, 350));
+      const fresh = data.neighbors
+        .filter((t) => !initialNodes.some((n) => byArtist(n) === byArtist(t)))
+        .slice(0, 5);
+      setParents((old) => ({
+        ...old,
+        ...Object.fromEntries(fresh.map((t) => [byArtist(t), byArtist(track)])),
+      }));
+      setNodes((old) =>
+        unique([...old, ...fresh], byArtist).map((t) =>
+          byArtist(t) === byArtist(track)
+            ? {
+                ...t,
+                portrait: t.portrait || data.track.portrait,
+                tags: data.track.tags,
+                depth: data.track.depth,
+              }
+            : t,
+        ),
+      );
+      setQueue((old) => unique([track, ...data.songs, ...data.neighbors, ...old], key));
+    } catch {
+      /* The local scene stays interactive when metadata is unavailable. */
+    }
+  }
+  async function importMusic(action: string, url: string) {
+    const id = playlistId(url);
+    if (action === "tracks" && !id) {
+      setNotice("Paste a Spotify playlist URL.");
+      return;
+    }
+    if (!connected) {
+      setPendingList(url);
+      setPanel("settings");
+      return;
+    }
+    const token = ++serial.current;
+    setBusy("Importing Spotify…");
+    try {
+      const tracks = await importSeeds(action, id);
+      if (token !== serial.current) return;
+      sessionStorage.removeItem("cd-pending");
+      setPendingList("");
+      setRemote((old) => unique([...tracks, ...old], key));
+      start(tracks, false);
+      setNotice("Imported " + tracks.length + " Spotify seeds");
+    } catch (e) {
+      setNotice((e as Error).message);
+    } finally {
+      if (token === serial.current) setBusy("");
+    }
+  }
+  async function submit(phrase: string) {
+    const value = phrase.trim();
+    if (!value) return;
+    if (playlistId(value)) return importMusic("tracks", value);
+    const known = library.find(
+      (t) =>
+        byArtist(t) === normalize(value) ||
+        normalize(t.artist + t.title) === normalize(value) ||
+        normalize(t.title) === normalize(value),
+    );
+    if (known) return explore(known, true);
+    setPanel("");
+    input.current?.blur();
+    const video = youtubeId(value);
+    let id = ++serial.current;
+    try {
+      if (video) {
+        const direct: Track = {
+          video,
+          linked: true,
+          artist: "YouTube",
+          title: "Linked video",
+          cover: "https://i.ytimg.com/vi/" + video + "/hqdefault.jpg",
+          year: 0,
+          depth: 50,
+          genre: genres[1],
+        };
+        start([direct, ...defaults]);
+        id = ++serial.current;
+        const info = await api<{ artist: string; title: string }>("youtube", { id: video });
+        if (id !== serial.current) return;
+        const parts = info.title.split(/\s+[-–—]\s+/);
+        const artist = parts.length > 1 ? parts.shift()! : info.artist.replace(/ - Topic$/, "");
+        const match = catalog.find((t) => byArtist(t) === normalize(artist));
+        const linked = {
+          ...direct,
+          artist,
+          title: parts.join(" - "),
+          portrait: match?.portrait,
+          genre: match?.genre || direct.genre,
+        };
+        return explore(linked, true);
+      }
+      setBusy("Looking up " + value + "…");
+      const response = await discover(value);
+      if (id !== serial.current) return;
+      const { track, neighbors, songs } = response;
+      setRemote((old) => unique([...songs, ...neighbors, ...old], key).slice(0, 350));
+      start(
+        unique([track, ...neighbors, ...songs, ...catalog.filter((t) => t.genre === track.genre)], key),
+      );
+    } catch (e) {
+      if (id === serial.current) {
+        if (video) setNotice("Playing the link without artist metadata.");
+        else if (value.includes(" - ")) {
+          const [artist, ...title] = value.split(" - ");
+          void explore(
+            { artist, title: title.join(" - "), cover: cover(5), depth: 50, year: 0, genre: genres[1] },
+            true,
+          );
+        } else setNotice((e as Error).message);
+      }
+    } finally {
+      if (id === serial.current) setBusy("");
+    }
+  }
+  function changeMode(next: Mode) {
+    setMode(next);
+    setPanel("");
+    serial.current++;
+    setBusy("");
+    if (next === "Swipe Deck" && next !== mode) cue(current, true, hook ? 45 : 0);
+  }
+  function swipe(right: boolean) {
+    if (right) save(current, true);
+    const past = [...skipped, key(current)];
+    const likes = right ? [current, ...crate] : crate;
+    const score = (t: Track) =>
+      likes.reduce(
+        (n, s) =>
+          n +
+          (t.genre === s.genre ? 2 : 0) +
+          (s.artist === t.artist ? 3 : 0) +
+          (s.tags?.some((tag) => t.tags?.includes(tag)) ? 1 : 0),
+        0,
+      );
+    const deck = unique([...queue, ...library], key).filter(
+      (t) => !past.includes(key(t)) && !likes.some((s) => key(s) === key(t)),
+    );
+    deck.sort((a, b) => score(b) - score(a));
+    setSkipped(deck.length ? past : []);
+    if (!deck.length) {
+      setNotice("End of deck. Starting another dig.");
+      setQueue(library);
+      cue(library[0], true, hook ? 45 : 0);
+      return;
+    }
+    const ordered = playbackOrder(deck, settings.youtube);
+    cue(ordered[0], true, hook ? 45 : 0);
+    setQueue(ordered);
+  }
+  useEffect(() => {
+    function keys(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setPanel("");
+        input.current?.blur();
+        return;
+      }
+      if (
+        event.target instanceof HTMLInputElement ||
+        event.target instanceof HTMLSelectElement ||
+        event.metaKey ||
+        event.ctrlKey ||
+        panel
+      )
+        return;
+      if (event.key === "/") {
+        event.preventDefault();
+        input.current?.focus();
+      }
+      if (
+        event.code === "Space" &&
+        (mode === "Swipe Deck" || !(event.target instanceof HTMLButtonElement))
+      ) {
+        event.preventDefault();
+        setCommand((n) => n + 1);
+      }
+      if (mode !== "Swipe Deck" || event.repeat) return;
+      if (["l", "L", "ArrowRight"].includes(event.key)) swipe(true);
+      if (["j", "J", "ArrowLeft"].includes(event.key)) swipe(false);
+      if (event.key === "ArrowUp") void explore(current, true);
+    }
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  });
+  const modal = panel === "settings" || panel === "queue" || panel === "crate";
+  return (
+    <main>
+      <header>
+        <button className="brand" onClick={() => start(defaults, false)} aria-label="CrateDigger home">
+          <span className="logo">
+            <Disc3 />
+            <i />
+          </span>
+          CrateDigger
+        </button>
+        <nav>
+          {tabs.map(({ label, Icon }) => (
+            <button key={label} aria-pressed={mode === label} onClick={() => changeMode(label)}>
+              <Icon />
+              {label}
+            </button>
+          ))}
+        </nav>
+        <div className="actions">
+          <button
+            className="gear"
+            aria-label="Settings and connections"
+            onClick={() => setPanel("settings")}
+          >
+            <Gear />
+          </button>
+          <button className="primary crateBtn" onClick={() => setPanel("crate")}>
+            <Box /> My Crate <b>{crate.length}</b>
+          </button>
+        </div>
+      </header>
+      <section className={"stage " + (mode === "Constellation" ? "graph" : "alt")}>
+        {mode === "Constellation" ? (
+          <>
+            <Graph
+              key={graphId}
+              nodes={nodes}
+              parents={parents}
+              focus={byArtist(current)}
+              playing={playing}
+              onSelect={(t) => explore(t)}
+              onPlay={() => setCommand((v) => v + 1)}
+              hidden={hidden}
+              toggleGenre={toggleGenre}
+            />
+            {panel && !modal && <div className="dismiss" onClick={() => setPanel("")} />}
+            <div className="toolbar">
+              <div className="searchWrap">
+                <form
+                  className="search floating"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void submit(search);
+                  }}
+                >
+                  <Search />
+                  <input
+                    aria-label="Search artists or paste a link"
+                    ref={input}
+                    placeholder="Search artist or paste a link…"
+                    value={search}
+                    onChange={(e) => {
+                      setSearch(e.target.value);
+                      setPanel("search");
+                    }}
+                    onFocus={() => setPanel("search")}
+                  />
+                  {search ? (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={() => {
+                        setSearch("");
+                        input.current?.focus();
+                      }}
+                    >
+                      <X />
+                    </button>
+                  ) : (
+                    <kbd>/</kbd>
+                  )}
+                </form>
+                {panel === "search" && (
+                  <div className="menu searchMenu">
+                    <small>{search ? "Results" : "Jump to an artist"}</small>
+                    {(search ? results : defaults.slice(1, 5)).map((t) => (
+                      <button key={key(t)} onClick={() => explore(t, true)}>
+                        <img src={t.portrait || t.cover} alt="" />
+                        <span>
+                          {t.artist}
+                          <em>{t.title}</em>
+                        </span>
+                        <ArrowRight />
+                      </button>
+                    ))}
+                    {search && (
+                      <button onClick={() => submit(search)}>
+                        <Search /> Search for “{search.slice(0, 36)}”
+                      </button>
+                    )}
+                    {!search && (
+                      <p>Search by artist or track, or paste a YouTube video or Spotify playlist link.</p>
+                    )}
+                  </div>
+                )}
+              </div>
+              <div className="anchor">
+                <button
+                  className="floating seedButton"
+                  aria-label="Starter seeds"
+                  onClick={() => setPanel(panel === "seeds" ? "" : "seeds")}
+                >
+                  <Sprout />
+                  <span>Starter seeds</span>
+                  <ChevronDown />
+                </button>
+                {panel === "seeds" && (
+                  <div className="menu seeds">
+                    <small>Starter seeds</small>
+                    {seeds.map((s, i) => (
+                      <button key={s} onClick={() => start(playbackOrder(collections[i + 1], settings.youtube))}>
+                        <img src={cover(i + 1)} alt="" />
+                        {s}
+                        <ArrowRight />
+                      </button>
+                    ))}
+                    <button onClick={() => setPanel("settings")}>
+                      <Disc3 />
+                      Import from Spotify
+                    </button>
+                  </div>
+                )}
+              </div>
+              <button
+                className="floating random"
+                aria-label="Surprise me"
+                onClick={() => explore(library[Math.floor(Math.random() * library.length)], true)}
+              >
+                <Shuffle />
+                <span>Surprise me</span>
+              </button>
+              <div className="anchor">
+                <button
+                  className="floating filters"
+                  aria-label="Filters"
+                  onClick={() => setPanel(panel === "filters" ? "" : "filters")}
+                >
+                  <SlidersHorizontal />
+                  <span>Filters</span>
+                </button>
+                {panel === "filters" && (
+                  <div className="menu filtersMenu">
+                    <small>Visible genres</small>
+                    {genres.map((g, i) => (
+                      <button key={g} onClick={() => toggleGenre(g)}>
+                        {g}
+                        {!hidden.includes(g) && <Check />}
+                      </button>
+                    ))}
+                    <button onClick={() => setHidden([])}>Show all</button>
+                    <button onClick={() => changeMode("Explorer")}>
+                      Era &amp; format <ArrowRight />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
+        ) : mode === "Swipe Deck" ? (
+          <Deck
+            track={display}
+            hook={hook}
+            onHook={() => {
+              setHook(!hook);
+              cue(current, true, hook ? 0 : 45);
+            }}
+            swipe={swipe}
+            explore={() => explore(current, true)}
+          />
+        ) : (
+          <Explorer
+            youtubeKey={settings.youtube}
+            library={library}
+            current={current}
+            crate={crate}
+            save={save}
+            onQueue={(list) => {
+              setQueue(list);
+              cue(list[0]);
+            }}
+          />
+        )}
+        {busy && (
+          <div className="busy">
+            <LoaderCircle className="spin" />
+            {busy}
+          </div>
+        )}
+      </section>
+      <Player
+        artwork={display.cover}
+        premium={connected && !!settings.premium}
+        selection={selection}
+        playing={playing}
+        setPlaying={setPlaying}
+        command={command}
+        next={step}
+        saved={saved}
+        youtube={settings.youtube}
+        onResolved={resolved}
+        shuffle={shuffle}
+        toggleShuffle={() => setShuffle(!shuffle)}
+        save={() => save(queue.find((t) => key(t) === key(current)) || current)}
+        queue={() => setPanel("queue")}
+      />
+      {modal && (
+        <div className="overlay" onClick={() => setPanel("")}>
+          <section
+            role="dialog"
+            aria-modal="true"
+            className={panel === "settings" ? "dialog" : "drawer"}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="panelTitle">
+              <h2>
+                {panel === "settings" ? "Connections" : panel === "crate" ? "My Crate" : "Play queue"}
+              </h2>
+              <button aria-label="Close" onClick={() => setPanel("")}>
+                <X />
+              </button>
+            </div>
+            {panel === "settings" ? (
+              <Connections
+                {...{
+                  settings,
+                  setup,
+                  connected,
+                  setConnected,
+                  setSettings,
+                  importMusic,
+                  pendingList,
+                  busy,
+                  notify: setNotice,
+                }}
+              />
+            ) : (
+              <Crate
+                tracks={panel === "queue" ? queue : crate}
+                isQueue={panel === "queue"}
+                {...{ connected, history, save, crate, settings }}
+                settingsPanel={() => setPanel("settings")}
+                jump={(artist) => {
+                  void submit(artist);
+                }}
+                play={(t) => {
+                  if (panel === "crate") setQueue(crate);
+                  cue(t);
+                  setPanel("");
+                }}
+                notify={setNotice}
+              />
+            )}
+          </section>
+        </div>
+      )}
+      {notice && (
+        <button className="toast" role="status" onClick={() => setNotice("")}>
+          {notice}
+          <X />
+        </button>
+      )}
+    </main>
+  );
+}
