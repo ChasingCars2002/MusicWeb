@@ -155,8 +155,8 @@ export async function POST(req: Request) {
         : base.depth,
   }));
   // On static hosting Deezer may block cross-origin requests. MusicBrainz
-  // recordings supply song titles even when the artist has no local entry.
-  if (!songs.length && !known && mb?.artist.id) {
+  // recordings supplement the local catalog with individual songs.
+  if (!songs.length && mb?.artist.id) {
     type Recording = { title: string; "first-release-date"?: string; length?: number };
     const results = await json<{ recordings: Recording[] }>(
       "https://musicbrainz.org/ws/2/recording/?fmt=json&limit=20&query=" +

@@ -45,7 +45,7 @@ export async function POST(req: Request) {
         data.action === "play"
           ? { uris: [data.uri], position_ms: data.position }
           : data.action === "create"
-            ? { name: clean(data.name, 100) || "CrateDigger", public: false }
+            ? { name: clean(data.name, 100) || "OffShuffle", public: false }
             : data.action === "add"
               ? {
                   uris: data.uris

@@ -1,7 +1,7 @@
 import "@fontsource-variable/plus-jakarta-sans";
 import "./globals.css";
 export const metadata = {
-  title: "CrateDigger · Music discovery",
+  title: "OffShuffle · Music discovery",
   description: "Explore connected artists, dig through tracks and build your own crate.",
 };
 export default function RootLayout({ children }: { children: React.ReactNode }) {

@@ -24,7 +24,7 @@ export async function get(url: string, timeout = 5500) {
     cache: "no-store",
     signal: AbortSignal.timeout(timeout),
     headers: typeof window !== "undefined" ? {} : {
-      "User-Agent": "CrateDigger/1.0 (https://github.com/ChasingCars2002/MusicWeb)",
+      "User-Agent": "OffShuffle/1.0 (https://github.com/ChasingCars2002/MusicWeb)",
       "Accept-Language": "en-US",
     },
   });

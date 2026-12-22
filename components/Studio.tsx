@@ -16,6 +16,7 @@ import {
   Disc3,
   Sprout,
   SlidersHorizontal,
+  ListOrdered,
 } from "lucide-react";
 import {
   api,
@@ -40,6 +41,7 @@ import {
 } from "@/lib/music";
 import { importSeeds, playlistId, spotifySession } from "@/lib/spotify";
 import Graph from "./Graph";
+import TopSongs from "./TopSongs";
 import Player, { Selection } from "./Player";
 import { Connections, Crate } from "./Panels";
 import { Deck, Explorer } from "./Modes";
@@ -74,6 +76,7 @@ export default function Studio(setup: Setup) {
   const [history, setHistory] = useState<string[]>(["Tame Impala"]);
   const [nodes, setNodes] = useState(initial);
   const [parents, setParents] = useState<Record<string, string>>({});
+  const [showTop, setShowTop] = useState(false);
   const [graphId, setGraphId] = useState(0);
   const [hidden, setHidden] = useState<string[]>([]);
   const [artwork, setArtwork] = useState<Record<string, string>>({});
@@ -209,7 +212,7 @@ export default function Studio(setup: Setup) {
   }
   function cue(track: Track, autoplay = true, start = 0) {
     const matched = matches.find((item) => key(item) === key(track));
-    select({ track: matched || track, start, autoplay });
+    select({ track: track.linked ? track : matched || track, start, autoplay });
   }
   function step(delta: number) {
     const i = queue.findIndex((t) => key(t) === key(current));
@@ -243,6 +246,7 @@ export default function Studio(setup: Setup) {
     setGraphId((n) => n + 1);
     setHidden([]);
     setMode("Constellation");
+    setShowTop(false);
     setQueue(list);
     setHistory([list[0].artist]);
     cue(list[0], play);
@@ -277,6 +281,7 @@ export default function Studio(setup: Setup) {
     const scene = unique([...(group && group !== defaults ? group : []), ...related, ...defaults], key);
     const initialNodes = reset ? unique([track, ...scene], byArtist).slice(0, 15) : nodes;
     populate(track, scene, reset);
+    setShowTop(true);
     const id = ++serial.current;
     setBusy("");
     try {
@@ -384,6 +389,7 @@ export default function Studio(setup: Setup) {
       start(
         unique([track, ...neighbors, ...songs, ...catalog.filter((t) => t.genre === track.genre)], key),
       );
+      setShowTop(true);
     } catch (e) {
       if (id === serial.current) {
         if (video) setNotice("Playing the link without artist metadata.");
@@ -437,6 +443,7 @@ export default function Studio(setup: Setup) {
   useEffect(() => {
     function keys(event: KeyboardEvent) {
       if (event.key === "Escape") {
+        if (!panel) setShowTop(false);
         setPanel("");
         input.current?.blur();
         return;
@@ -472,12 +479,12 @@ export default function Studio(setup: Setup) {
   return (
     <main>
       <header>
-        <button className="brand" onClick={() => start(defaults, false)} aria-label="CrateDigger home">
+        <button className="brand" onClick={() => start(defaults, false)} aria-label="OffShuffle home">
           <span className="logo">
             <Disc3 />
             <i />
           </span>
-          CrateDigger
+          OffShuffle
         </button>
         <nav>
           {tabs.map(({ label, Icon }) => (
@@ -514,6 +521,25 @@ export default function Studio(setup: Setup) {
               hidden={hidden}
               toggleGenre={toggleGenre}
             />
+            {showTop && !panel && (
+              <TopSongs
+                key={byArtist(current)}
+                artist={current}
+                youtube={settings.youtube}
+                serverKey={setup.hasYoutube}
+                crate={crate}
+                library={library}
+                save={save}
+                play={(tracks) => {
+                  serial.current++;
+                  setBusy("");
+                  setQueue(tracks);
+                  cue(tracks[0]);
+                }}
+                onClose={() => setShowTop(false)}
+                connect={() => setPanel("settings")}
+              />
+            )}
             {panel && !modal && <div className="dismiss" onClick={() => setPanel("")} />}
             <div className="toolbar">
               <div className="searchWrap">
@@ -623,6 +649,18 @@ export default function Studio(setup: Setup) {
                   </div>
                 )}
               </div>
+              <button
+                className="floating topToggle"
+                aria-label="Top 5 songs"
+                aria-pressed={showTop}
+                onClick={() => {
+                  setPanel("");
+                  setShowTop(!showTop);
+                }}
+              >
+                <ListOrdered />
+                <span>Top 5</span>
+              </button>
               <button
                 className="floating random"
                 aria-label="Surprise me"

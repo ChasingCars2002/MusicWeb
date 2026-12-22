@@ -1,4 +1,5 @@
 import { cached, clean, failure, get, json } from "@/lib/service";
+import { topSongs, YouTubeError } from "@/lib/youtube";
 import { formats, normalize } from "@/lib/music";
 type Video = { video: string; title: string; channel: string; seconds?: number };
 
@@ -81,6 +82,12 @@ export async function POST(req: Request) {
   const format = clean(body?.format);
   const id = clean(body?.id);
   try {
+    if (body?.action === "top") {
+      if (!key) return failure("Connect a YouTube API key to see view counts.");
+      const artist = clean(body.artist);
+      if (!normalize(artist)) return failure("Choose an artist to see their top songs.");
+      return Response.json({ songs: await topSongs(artist, key) });
+    }
     if (/^[\w-]{11}$/.test(id)) {
       const data = await json<{ title: string; author_name: string }>(
         "https://www.youtube.com/oembed?format=json&url=" +
@@ -95,7 +102,8 @@ export async function POST(req: Request) {
     return Response.json(
       await cached(JSON.stringify([query, key, format]), () => lookup(query, key, format)),
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof YouTubeError) return failure(error.message);
     return failure("YouTube search is unavailable. Try a direct video link or check Connections.", 503);
   }
 }

@@ -120,9 +120,10 @@ export function Connections({
         >
           YouTube Data API v3
         </a>{" "}
-        key {process.env.NEXT_PUBLIC_STATIC_SITE === "true"
-          ? "to play search results here. Direct links and built-in videos work without a key."
-          : "for more reliable search."}
+        key{" "}
+        {process.env.NEXT_PUBLIC_STATIC_SITE === "true"
+          ? "for top songs by views and in-app search. Direct links and built-in videos work without a key."
+          : "for top songs by views and more reliable search."}
       </p>
       {field("youtube", setup.hasYoutube ? "Server key configured" : "YouTube API key (optional)")}
       <h3>
@@ -176,7 +177,7 @@ function download(tracks: Track[], markdown: boolean) {
   a.href = URL.createObjectURL(
     new Blob([text], { type: markdown ? "text/markdown" : "text/csv;charset=utf-8" }),
   );
-  a.download = "CrateDigger." + (markdown ? "md" : "csv");
+  a.download = "OffShuffle." + (markdown ? "md" : "csv");
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }

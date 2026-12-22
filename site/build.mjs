@@ -33,13 +33,13 @@ await writeFile("index.html", `<!doctype html>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#101015" />
-    <meta name="description" content="Discover connected artists, listen on YouTube and save your finds in CrateDigger." />
-    <title>CrateDigger · Music discovery</title>
+    <meta name="description" content="Discover connected artists, listen on YouTube and save your finds in OffShuffle." />
+    <title>OffShuffle · Music discovery</title>
     <link rel="stylesheet" href="./site/app.css?v=${version}" />
     <script defer src="./site/app.js?v=${version}"></script>
   </head>
   <body>
-    <div id="root"><main class="center">Opening CrateDigger…</main></div>
+    <div id="root"><main class="center">Opening OffShuffle…</main></div>
   </body>
 </html>
 `);

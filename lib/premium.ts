@@ -31,7 +31,7 @@ export async function premiumDevice(
   await loadSDK();
   return new Promise<{ device: string; player: Spotify.Player }>((resolve, reject) => {
     const player = new Spotify.Player({
-      name: "CrateDigger",
+      name: "OffShuffle",
       volume: volume / 100,
       getOAuthToken: (cb) => {
         accessToken()

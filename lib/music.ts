@@ -153,6 +153,8 @@ const records: Entry[][] = [
     ["The Stone Roses", "I Wanna Be Adored", 1989, 1, 39],
     ["Galaxie 500", "Tugboat", 1988, 1, 74],
     ["Dinosaur Jr.", "Freak Scene", 1988, 1, 58],
+    ["Tame Impala", "Feels Like We Only Go Backwards", 2012, 0, 27, "wycjnCCgUes"],
+    ["Tame Impala", "New Person, Same Old Mistakes", 2015, 0, 29],
   ],
   [
     ["A Tribe Called Quest", "Electric Relaxation", 1993, 4, 26, "WHRnvjCkTsw"],
@@ -259,6 +261,10 @@ const records: Entry[][] = [
     ["Widespread Panic", "Ain’t Life Grand", 1994, 1, 66],
     ["Béla Fleck and the Flecktones", "The Sinister Minister", 1990, 3, 72],
     ["Goose", "Hungersite", 2022, 1, 60],
+    ["Dave Matthews Band", "Ants Marching", 1994, 1, 22],
+    ["Dave Matthews Band", "The Space Between", 2001, 1, 27],
+    ["Dave Matthews Band", "Satellite", 1994, 1, 35],
+    ["Dave Matthews Band", "What Would You Say", 1994, 1, 30],
   ],
   [
     ["Remi Wolf", "Photo ID", 2020, 3, 39, "9HM8VSkH0LU"],
@@ -276,6 +282,10 @@ const records: Entry[][] = [
     ["Faye Webster", "Kingston", 2018, 1, 38],
     ["Arlo Parks", "Eugene", 2020, 3, 48],
     ["Biig Piig", "Feels Right", 2020, 2, 63],
+    ["Remi Wolf", "Disco Man", 2020, 3, 49],
+    ["Remi Wolf", "Sexy Villain", 2021, 3, 43],
+    ["Remi Wolf", "Cinderella", 2024, 3, 36],
+    ["Remi Wolf", "Liz", 2021, 3, 53],
   ],
 ];
 export const collections: Track[][] = records.map((list, set) =>
@@ -287,7 +297,11 @@ export const collections: Track[][] = records.map((list, set) =>
     depth,
     video,
     duration,
-    cover: cover(set || [0, 5, 6, 4, 7, 2, 6, 3, 4, 7, 8, 2, 3, 6, 7, 8][i] || (i > 15 ? 5 + (i % 4) : 0)),
+    cover: cover(
+      set && i >= 15
+        ? (set + i) % 9
+        : set || [0, 5, 6, 4, 7, 2, 6, 3, 4, 7, 8, 2, 3, 6, 7, 8][i] || (i > 15 ? 5 + (i % 4) : 0),
+    ),
     portrait:
       !set && i < 16
         ? assetRoot + "artist-" + i + ".webp"

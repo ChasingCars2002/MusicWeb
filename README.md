@@ -1,10 +1,10 @@
-# CrateDigger
+# OffShuffle
 
-CrateDigger is a Next.js App Router app for exploring artists in a D3 constellation, swiping through tracks and building playlists. It starts with a curated catalog and six genre seeds. The crate and recent discovery history are saved in local storage.
+OffShuffle is a Next.js App Router app for exploring artists in a D3 constellation, swiping through tracks and building playlists. It starts with a curated catalog and six genre seeds. The crate and recent discovery history are saved in local storage.
 
 ## Public site
 
-[Open CrateDigger](https://chasingcars2002.github.io/MusicWeb/). GitHub Pages serves the repository root. Run `npm run build:site` after changing the app and publish `index.html`, `site/app.js`, `site/app.css` and the original artwork under `public/` with your source changes.
+[Open OffShuffle](https://chasingcars2002.github.io/MusicWeb/). GitHub Pages serves the repository root. Run `npm run build:site` after changing the app and publish `index.html`, `site/app.js`, `site/app.css` and the original artwork under `public/` with your source changes.
 
 This build runs in the visitor’s browser. It uses curated YouTube IDs, pasted videos, and search links. Enter a personal YouTube Data API key in Connections for in-app search. Spotify PKCE uses the full site URL above as its redirect URI, including the trailing slash. Artist autocomplete looks beyond the curated catalog using MusicBrainz. For a track without a video, paste a YouTube link in the player to remember the match on this browser. MusicBrainz and optional Last.fm requests go directly to their providers. Deezer availability depends on browser cross-origin permissions. The Next.js version below includes the server proxy and keyless search helper.
 
@@ -30,5 +30,7 @@ All integrations are optional. Add the variables in `.env.local` before startup,
 ## Controls
 
 Search by artist or song, paste a YouTube or Spotify playlist URL, or pick a starter seed. Drag artists, pan, scroll to zoom, and click to play and expand. The genre legend filters the graph. In Swipe Deck use **J / ←** to skip, **L / →** to save, **Space** for playback, and **↑** for the artist graph. Toggle the 45-second hook to start at the beginning.
+
+Select an artist in the constellation or press **Top 5** to play or save songs. Without a YouTube key, the panel lists up to five catalog tracks in unranked order. With a key, OffShuffle searches up to 50 embeddable music videos, checks artist credits and duration, and ranks up to five distinct titles by YouTube views. Each count belongs to the most viewed matching upload for that song. Rankings are cached for an hour to reduce API usage.
 
 Explorer ranks up to 15 matching tracks by obscurity. Narrow filters may have fewer matches. Open **My Crate** to revisit artists, export a Spotify playlist, copy YouTube links, or download Markdown and CSV. Unresolved YouTube IDs export as search links.

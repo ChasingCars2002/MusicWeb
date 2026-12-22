@@ -444,6 +444,121 @@ button.floating:hover,
 .searchWrap {
   position: relative;
 }
+.topToggle[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: #9770da;
+}
+.topSongs {
+  position: absolute;
+  z-index: 1;
+  top: 80px;
+  left: 30px;
+  background: #181820f7;
+  border: 1px solid #393743;
+  padding: 17px 18px 14px;
+  border-radius: 16px;
+  box-shadow: 0 12px 50px #0006;
+  width: min(340px, 33vw);
+  max-height: calc(100% - 140px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.topSongs small {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+}
+.topSongs h2 {
+  margin: 8px 0 12px;
+}
+.topSongs p {
+  margin-top: 10px;
+  font-size: 12px;
+}
+.topSongs p button {
+  color: var(--accent);
+}
+.topRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid #ffffff10;
+  padding: 9px 0;
+}
+.topRow button:first-child {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  justify-content: flex-start;
+}
+.topRow b {
+  color: var(--dim);
+  font-size: 12px;
+}
+.topRow img {
+  width: 42px;
+  height: 42px;
+  border-radius: 7px;
+  object-fit: cover;
+}
+.topRow span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: 13px;
+}
+.topRow em {
+  display: block;
+  font-size: 11px;
+  margin-top: 3px;
+}
+.topRow button:first-child svg {
+  margin-left: auto;
+  width: 14px;
+}
+@media (max-width: 1000px) {
+  .topToggle span {
+    display: none;
+  }
+  .topSongs {
+    left: 18px;
+    width: min(318px, 42vw);
+  }
+}
+@media (max-width: 700px) {
+  .topSongs {
+    left: 12px;
+    top: 62px;
+    width: calc(100% - 24px);
+    max-height: calc(100% - 85px);
+  }
+  main:has(.topSongs) .video:not(.big) {
+    bottom: calc(var(--player) + 6px);
+  }
+  main:has(.video:not(.concealed)) .topSongs {
+    max-height: max(135px, calc(100% - 321px));
+  }
+  main:has(.video:not(.concealed) .iframeHost:empty) .topSongs {
+    max-height: max(135px, calc(100% - 240px));
+  }
+  .topSongs p {
+    margin-top: 5px;
+  }
+  .topRow {
+    padding: 4px 0;
+  }
+  .topRow img {
+    width: 34px;
+    height: 34px;
+  }
+  .topSongs h2 {
+    margin: 4px 0;
+    font-size: 18px;
+  }
+  .topSongs {
+    padding: 12px 16px;
+  }
+}
 .searchWrap {
   width: min(345px, 32vw);
 }
