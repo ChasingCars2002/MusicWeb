@@ -1,17 +1,9 @@
+import { supabaseConfig } from "../lib/supabase-config.mjs";
 import { build } from "esbuild";
 import { readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 
-// The only Supabase values allowed in the static client are a project URL and a publishable key.
-const url = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-const publishable = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "";
-if (url || publishable) {
-  if (
-    !/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(url) ||
-    !/^sb_publishable_[a-zA-Z0-9_-]+$/.test(publishable)
-  )
-    throw Error("Expected a Supabase URL and a publishable key");
-}
+const { url = "", anon: publishable = "" } = supabaseConfig(process.env) ?? {};
 const { outputFiles } = await build({
   entryPoints: ["site/main.tsx"],
   alias: { "@/lib/transport": "./site/transport.ts" },

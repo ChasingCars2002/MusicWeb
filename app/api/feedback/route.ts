@@ -1,8 +1,9 @@
+import { supabaseConfig } from "@/lib/supabase-config.mjs";
 import { failure } from "@/lib/service";
 async function sync(req: Request) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL,
-    apikey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-  if (!url || !apikey) return failure("Account sync is not configured.", 503);
+  const config = supabaseConfig(process.env);
+  if (!config) return failure("Account sync is not configured.", 503);
+  const { url, anon: apikey } = config;
   const authorization = req.headers.get("authorization");
   if (!authorization?.startsWith("Bearer ")) return failure("Sign in first.", 401);
   const headers = { authorization, apikey, "content-type": "application/json" };
