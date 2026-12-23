@@ -10,6 +10,9 @@ create policy "own music profile" on public.offshuffle_profiles for all to authe
 using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 
 -- Private JSON snapshots. No public object access or overwriting previous backups.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('offshuffle-crates', 'offshuffle-crates', false, 2097152, array['application/json']);
+
 create policy "offshuffle backups insert" on storage.objects for insert to authenticated
 with check (bucket_id = 'offshuffle-crates' and (storage.foldername(name))[1] = (select auth.uid())::text);
 create policy "offshuffle backups read" on storage.objects for select to authenticated
