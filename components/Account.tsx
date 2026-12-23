@@ -61,7 +61,7 @@ export function Account({
     };
   }, [room, db]);
   function open(id: string) {
-    if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)) {
+    if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)) {
       status("Enter a valid room code.");
       return;
     }
