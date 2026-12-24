@@ -80,6 +80,7 @@ export const byArtist = (track: Track) => normalize(track.artist);
 
 const aliases = new Map([
   ["dmb", "Dave Matthews Band"],
+  ["sienaspiro", "Sienna Spiro"],
   ["remiwolfe", "Remi Wolf"],
 ]);
 export function artistQuery(input: string) {
@@ -87,23 +88,29 @@ export function artistQuery(input: string) {
   return aliases.get(normalize(trimmed)) || trimmed;
 }
 
+// Tracks are immutable in the catalog. Reuse normalized text across keystrokes.
+const searchText = new WeakMap<Track, { artist: string; title: string }>();
 export function searchLibrary(list: Track[], input: string) {
   const query = normalize(artistQuery(input));
   if (!query) return [];
-  return unique(list, key)
+  const matches = list
     .map((track) => {
-      const artist = byArtist(track);
-      const title = normalize(track.title);
+      let fields = searchText.get(track);
+      if (!fields) {
+        fields = { artist: byArtist(track), title: normalize(track.title) };
+        searchText.set(track, fields);
+      }
+      const { artist, title } = fields;
       let rank = 0;
       if (artist === query) rank = 5;
-      else if (artist + title === query || title === query) rank = 4;
+      else if (artist + title === query || title + artist === query || title === query) rank = 4;
       else if (artist.startsWith(query)) rank = 3;
       else if (artist.includes(query)) rank = 2;
-      else if ((artist + title).includes(query)) rank = 1;
+      else if (title.includes(query) || (artist + title).startsWith(query)) rank = 1;
       return { track, rank };
     })
-    .filter((match) => match.rank)
-    .sort((a, b) => b.rank - a.rank || Number(!!b.track.video) - Number(!!a.track.video));
+    .filter((match) => match.rank);
+  return unique(matches, ({ track }) => key(track)).sort((a, b) => b.rank - a.rank || Number(!!b.track.video) - Number(!!a.track.video));
 }
 export const groupFor = (tag: string) => {
   if (!tag) return "Other";
@@ -363,7 +370,55 @@ export function playbackOrder(list: Track[], youtubeKey: string) {
   if (process.env.NEXT_PUBLIC_STATIC_SITE !== "true" || youtubeKey) return list;
   return [...list.filter((t) => t.video), ...list.filter((t) => !t.video)];
 }
-export const catalog = collections.flat();
+// Keep provider identifiers separate from discovery scenes and YouTube IDs.
+const spiroSingles: [string, string][] = [
+  [
+    "Die On This Hill",
+    "spotify:track:2gYTC8DsplN3RNdpdBcCOQ"
+  ],
+  [
+    "Great Expectation",
+    "spotify:track:7ujApz6iFP3PmKIDGcaGbe"
+  ],
+  [
+    "Pure",
+    "spotify:track:31IKMjvv6Oskp4hjGVeYsT"
+  ],
+  [
+    "He’s Not My Baby, I’m His",
+    "spotify:track:7b7lOKaExY2zqFdOzIAiuJ"
+  ],
+  [
+    "We’re Not In Love",
+    "spotify:track:6H5jM1w0NQaHEQq7UDLlaW"
+  ],
+  [
+    "Time, You & Me",
+    "spotify:track:1lvBK83WkwHsfdsRCtygsI"
+  ]
+];
+const vocalTracks: [string, string, string, number, string[]][] = [
+  ["Olivia Dean", "So Easy (To Fall In Love)", "spotify:track:6sGIMrtIzQjdzNndVxe397", 20, ["british soul", "uk pop"]],
+  ["Celeste", "Strange", "spotify:track:7sq2z9oX2S0CvgTqCZ0ko4", 44, ["british soul", "neo soul"]],
+  ["Freya Ridings", "Lost Without You", "spotify:track:7uLdawuhktmbZL7U0P01mg", 45, ["uk pop", "piano pop"]],
+  ["Elmiene", "Someday", "spotify:track:7mGIEdzSzlTYjPtiDsXbVM", 60, ["british soul", "neo soul"]],
+  ["Sekou", "Better Man", "spotify:track:7qqOrc0Uvpvl5NvoAPRGLE", 64, ["british soul", "uk pop"]],
+  ["Yebba", "My Mind", "spotify:track:4QNPS79DeAUoSYmBynfWTN", 49, ["neo soul", "singer-songwriter"]],
+];
+export function spotifyLink(t: Track) {
+  const id = t.uri?.match(/^spotify:track:([A-Za-z0-9]{22})$/)?.[1];
+  return id ? "https://open.spotify.com/track/" + id : undefined;
+}
+export const catalog: Track[] = [
+  ...collections.flat(),
+  ...vocalTracks.map(([artist, title, uri, depth, tags]) => ({
+    artist, title, uri, genre: groupFor(tags.join(" ")), year: 0, depth, tags, cover: cover(3),
+  })),
+  ...spiroSingles.map(([title, uri]) => ({
+    artist: "Sienna Spiro", title, uri, genre: genres[3], year: 0, depth: 35,
+    tags: ["british soul", "uk pop"], cover: cover(3),
+  })),
+];
 export const defaults = collections[0];
 export function queryFor(t: Track) {
   if (t.format === formats[1]) return t.artist + " live session Tiny Desk KEXP Boiler Room";

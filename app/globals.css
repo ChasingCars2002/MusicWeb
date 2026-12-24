@@ -2112,3 +2112,16 @@ kbd {
   display: flex;
   gap: 18px;
 }
+
+.seedLink, .lookupMiss a, .pickInfo em a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.seedLink, .lookupMiss {
+  display: block;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  margin: 6px 0 14px;
+}

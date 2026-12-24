@@ -24,7 +24,7 @@ export function buildDirectory(index: Track[]) {
   const recordings = new Map(index.map((t) => [key(t), t]));
   const curated = catalog.map((t) => ({
     ...t,
-    tags: artists.get(byArtist(t))?.tags,
+    tags: t.tags ?? artists.get(byArtist(t))?.tags,
     features: recordings.get(key(t))?.features,
     video: t.video || recordings.get(key(t))?.video,
   }));

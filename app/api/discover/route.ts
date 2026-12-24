@@ -41,7 +41,7 @@ async function metadata(name: string) {
   const response = await json<{ artists: MBArtist[] }>(
     musicbrainz + "?fmt=json&limit=3&query=" + encode('artist:"' + name.replace(/["\\]/g, "") + '"'),
   );
-  const artist = response.artists.find((a) => normalize(a.name) === normalize(name)) || response.artists[0];
+  const artist = response.artists.find((a) => normalize(a.name) === normalize(name));
   if (!artist) return;
   const tags =
     artist.tags
@@ -60,7 +60,7 @@ async function metadata(name: string) {
 }
 async function tracks(name: string) {
   const search = await json<{ data: Song[] }>(deezer + "search?q=" + encode(name) + "&limit=12");
-  const first = search.data?.find((t) => normalize(t.artist.name) === normalize(name)) || search.data?.[0];
+  const first = search.data?.find((t) => normalize(t.artist.name) === normalize(name));
   if (!first) return;
   const id = first.artist.id;
   const [similar, album, top] = await Promise.all([
@@ -122,7 +122,9 @@ export async function POST(req: Request) {
         ).catch(() => null)
       : null,
   ]);
-  const artist = dz?.first.artist.name || mb?.artist.name || info?.artist?.name;
+  const lastName = info?.artist?.name;
+  const artist = dz?.first.artist.name || mb?.artist.name ||
+    (lastName && normalize(lastName) === normalize(name) ? lastName : undefined);
   if (!artist) return failure("No artist found. Check the spelling or try a starter seed if offline.", 404);
   const tags = unique([...(mb?.tags || []), ...(dz?.album?.genres?.data || []).map((t) => t.name)], (s) =>
     s.toLowerCase(),

@@ -25,6 +25,8 @@ import {
   collections,
   artistQuery,
   youtubeId,
+  youtubeLink,
+  spotifyLink,
   api,
 } from "@/lib/music";
 import { playlistId } from "@/lib/spotify";
@@ -99,6 +101,7 @@ export default function Discover({
 }: Props) {
   const [session, set] = useState<Session | null>(null);
   const [stack, trail] = useState<Session[]>([]);
+  const [miss, setMiss] = useState("");
   const [query, type] = useState("");
   const [open, toggle] = useState(false);
   const [taste, tune] = useState<Feedback>(emptyFeedback);
@@ -168,13 +171,14 @@ export default function Discover({
     return () => clearTimeout(timer);
   }, [playing, current]);
   function close() {
+    generation.current++;
+    wait(false);
+    setMiss("");
     type("");
     toggle(false);
     move(0);
   }
   function show(s: Session | null) {
-    generation.current++;
-    wait(false);
     close();
     set(s);
     page.current?.closest(".stage")?.scrollTo(0, 0);
@@ -276,7 +280,7 @@ export default function Discover({
   }, [active]);
   useEffect(() => {
     setRemote([]);
-    move(0);
+    move(hits.length ? 0 : -1);
     if (
       phrase ||
       query.trim().length < 3 ||
@@ -312,11 +316,12 @@ export default function Discover({
       submit(value);
       return;
     }
+    setMiss("");
     const id = ++generation.current;
     wait(true);
     toggle(false);
     try {
-      const { track, neighbors } = await discover(value);
+      const { track, neighbors } = await discover(artistQuery(value));
       if (id !== generation.current) return;
       const links = { ...relations, [byArtist(track)]: neighbors.map(byArtist) };
       connect(links);
@@ -328,7 +333,7 @@ export default function Discover({
         links,
       );
     } catch {
-      if (id === generation.current) notify("No match found. Try another artist or a song title.");
+      if (id === generation.current) setMiss(value);
     } finally {
       if (id === generation.current) wait(false);
     }
@@ -413,7 +418,7 @@ export default function Discover({
         onSubmit={(e) => {
           e.preventDefault();
           if (hits[cursor]) choose(hits[cursor]);
-          else void lookup(remote[cursor - hits.length] || query);
+          else void lookup(remote[cursor - hits.length] || text);
         }}
       >
         <Search />
@@ -423,6 +428,9 @@ export default function Discover({
           placeholder={session ? "Add another favorite…" : "Search an artist, song or playlist link"}
           value={query}
           onChange={(e) => {
+            generation.current++;
+            wait(false);
+            setMiss("");
             type(e.target.value);
             toggle(true);
           }}
@@ -430,10 +438,11 @@ export default function Discover({
           onKeyDown={(e) => {
             if (["ArrowUp", "ArrowDown"].includes(e.key)) {
               e.preventDefault();
-              move(
-                (cursor + (e.key === "ArrowUp" ? -1 : 1) + hits.length + remote.length) %
-                  Math.max(1, hits.length + remote.length),
-              );
+              const count = hits.length + remote.length;
+              if (count) {
+                const start = cursor < 0 && e.key === "ArrowUp" ? 0 : cursor;
+                move((start + (e.key === "ArrowUp" ? -1 : 1) + count) % count);
+              }
               toggle(true);
             }
           }}
@@ -454,6 +463,13 @@ export default function Discover({
           {busy ? <RefreshCw className="spin" /> : <ArrowRight />}
         </button>
       </form>
+      {miss && !open && (
+        <p role="status" className="lookupMiss">
+          Couldn’t verify “{miss.slice(0, 60)}”. Try the artist’s full name or another song.
+          {" "}<a href={"https://open.spotify.com/search/" + encodeURIComponent(miss)}
+            target="_blank" rel="noreferrer">Check Spotify ↗</a>
+        </p>
+      )}
       {open && query.trim() && (
         <div className="menu lookup">
           {hits.map((s, i) => (
@@ -481,9 +497,9 @@ export default function Discover({
               <em>MusicBrainz</em>
             </button>
           ))}
-          <button onClick={() => lookup(query)}>
+          <button onClick={() => lookup(text)}>
             <Search />
-            Search for “{query.slice(0, 28)}”
+            Search online for “{text.slice(0, 28)}”
           </button>
         </div>
       )}
@@ -617,6 +633,16 @@ export default function Discover({
                   </button>
                 </div>
               ))}
+              {sources.map(({ track }) => {
+                const spotify = spotifyLink(track);
+                if (!spotify) return null;
+                return (
+                  <a className="seedLink" key={key(track)} target="_blank" rel="noreferrer"
+                    href={spotify}>
+                    Open {track.title} on Spotify ↗
+                  </a>
+                );
+              })}
               {sources.length < 5 && find}
               {!!options.length && (
                 <>
@@ -689,7 +715,8 @@ export default function Discover({
                       <em>
                         {t.artist} ·{" "}
                         {t.depth >= 60 ? "Deep cut" : t.depth >= 35 ? "Off the radar" : "Popular"}
-                        {!t.video ? " · Search YouTube" : ""}
+                        {spotifyLink(t) && <> · <a href={spotifyLink(t)} target="_blank" rel="noreferrer">Spotify ↗</a></>}
+                        {!t.video && <> · <a href={youtubeLink(t)} target="_blank" rel="noreferrer">Search YouTube ↗</a></>}
                       </em>
                       <p>{p.reason}</p>
                       <div className="rate">
@@ -716,7 +743,9 @@ export default function Discover({
                 );
               })}
               {picks.length < 5 && (
-                <p>Only {picks.length} matches left. Try another favorite or reset your feedback.</p>
+                <p role="status">{!picks.length && sources.every(({ track }) => track.genre === "Other" && !track.tags?.length)
+                  ? "Too little style information for a reliable match. Add another artist with a similar sound."
+                  : "Only " + picks.length + " matches left. Try another favorite or reset your feedback."}</p>
               )}
               <div className="apart batch">
                 <button disabled={!picks.length} onClick={() => saveAll(picks.map((p) => p.track))}>

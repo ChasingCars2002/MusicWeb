@@ -339,6 +339,7 @@ export default function Studio(setup: Setup) {
         relation: n.relation,
       }));
       if (data.songs.length || data.neighbors.length) {
+        setRemote((old) => unique([...data.songs, ...data.neighbors, ...old], key).slice(0, 350));
         try {
           localStorage.setItem(
             storageKey,

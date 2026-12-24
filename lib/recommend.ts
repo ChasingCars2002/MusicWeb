@@ -15,6 +15,10 @@ export type Options = {
 const groups = collections.slice(1).map((c) => new Set(c.map(byArtist)));
 const editorial: Record<string, string[]> = {};
 for (const [trait, names] of Object.entries({
+  "Soulful vocals":
+    "Sienna Spiro|Adele|Amy Winehouse|RAYE|Paloma Faith|Sam Smith|Lola Young|Celeste|Olivia Dean|Elmiene|Yebba|Sekou|Duffy|Joss Stone",
+  "Piano ballads":
+    "Sienna Spiro|Adele|Lewis Capaldi|James Arthur|Sam Smith|Christina Perri|Birdy|Tom Odell|Freya Ridings|Sekou",
   "Acoustic songwriting":
     "Dave Matthews Band|Jack Johnson|John Mayer|Ben Harper|Guster|Dispatch|Counting Crows|Hootie & the Blowfish|Jason Mraz|Ed Sheeran|James Taylor|Tracy Chapman",
   "Jam bands":
@@ -44,12 +48,18 @@ export function traits(t: Track) {
 }
 export function findSeeds(pool: Track[], q: string): Seed[] {
   const hits = searchLibrary(pool, q);
+  if (hits[0]?.rank === 5) {
+    const exact = hits.filter((hit) => hit.rank === 5);
+    return [{ track: exact[0].track, song: false },
+      ...exact.slice(0, 6).map(({ track }) => ({ track, song: true }))];
+  }
   const artists = unique(
-    hits.filter((h) => h.rank === 5 || h.rank === 3 || h.rank === 2),
+    hits.filter((h) => h.rank === 3 || h.rank === 2),
     (h) => byArtist(h.track),
   ).slice(0, 4);
+  const titleQuery = normalize(q);
   const songs = hits
-    .filter((h) => h.rank === 4 || normalize(h.track.title).includes(normalize(q)))
+    .filter((h) => h.rank === 4 || h.rank === 1 || normalize(h.track.title).includes(titleQuery))
     .slice(0, 5);
   const a = artists.map(({ track }) => ({ track, song: false })),
     b = songs.map(({ track }) => ({ track, song: true }));
@@ -83,9 +93,11 @@ export function recommend(
   const recent = new Set(feedback.recent.slice(0, 20));
   const recentArtists = new Set<string>();
   const skipped = new Set(feedback.skippedArtists);
+  const frequency = new Map<string, number>();
   const positives = new Map<string, number>();
   for (const song of pool) {
     const trackId = key(song);
+    for (const tag of song.tags || []) frequency.set(tag, (frequency.get(tag) || 0) + 1);
     if (recent.has(trackId)) recentArtists.add(byArtist(song));
     if (likes.has(trackId)) {
       for (const tag of traits(song)) positives.set(tag, (positives.get(tag) || 0) + 1);
@@ -108,7 +120,7 @@ export function recommend(
       track.title.endsWith(" top track")
     )
       continue;
-    const tags = traits(track);
+    const tags = unique(traits(track), (tag) => tag);
     const favored = trait && tags.includes(trait);
     const connections = inputs
       .map((s) => {
@@ -123,6 +135,10 @@ export function recommend(
         const match = shared.filter(
           (g) => !["High energy", "Low energy", "Danceable", "Acoustic", "Instrumental"].includes(g),
         );
+        // Common tags like pop offer weaker evidence than a specific shared style.
+        const specificity = (tag: string) =>
+          Math.min(12, 1.5 * Math.log2(1 + pool.length / (frequency.get(tag) || 1)));
+        match.sort((a, b) => specificity(b) - specificity(a));
         const sonic =
           delta !== null &&
           delta < 0.22 &&
@@ -143,9 +159,9 @@ export function recommend(
                     : "";
         const score =
           (linked ? 30 : scene ? 21 : 0) +
-          Math.min(25, match.length * 8 + (genre ? 6 : 0)) +
+          Math.min(34, match.reduce((sum, tag) => sum + specificity(tag), 0) + (genre ? 6 : 0)) +
           (delta === null ? 0 : 20 * (1 - delta) ** 3);
-        return { reason, score: reason ? score : 0 };
+        return { seed: s.id, reason, score: reason ? score : 0 };
       })
       .sort((a, b) => b.score - a.score);
     if (!connections[0].reason) continue;
@@ -159,28 +175,36 @@ export function recommend(
       (connections[0].score > 6 ? 25 : 0) +
       (favored ? 85 : 0) +
       Math.min(15, personal * 3) +
-      (track.video ? 48 : 0);
+      (track.video ? 12 : 0);
     const reason = favored ? "Picked for " + trait.toLowerCase() : connections[0].reason;
     const random = jitter(key(track), salt);
     scored.push({
       track,
       id,
       reason,
+      seed: connections[0].seed,
       close: score + random * 0.8,
       deep: score * 0.58 + track.depth * 0.42 + random * 4,
       wild: score * 0.55 + random * 25 + track.depth * 0.08,
     });
   }
   const selected: PickSong[] = [];
+  const represented = new Set<string>();
   for (const kind of (mode === 1
     ? ["close", "close", "close", "deep", "wild"]
     : Array(5).fill(["close", "close", "deep", "wild"][mode])) as ("close" | "deep" | "wild")[]) {
     let winner;
+    let best = -Infinity;
     for (const item of scored) {
       if (excluded.has(item.id) || videos.has(item.track.video)) continue;
-      if (!winner || item[kind] > winner[kind]) winner = item;
+      const value = item[kind] + (inputs.length > 1 && !represented.has(item.seed) ? 20 : 0);
+      if (value > best) {
+        winner = item;
+        best = value;
+      }
     }
     if (!winner) break;
+    represented.add(winner.seed);
     selected.push({ track: winner.track, reason: winner.reason });
     excluded.add(winner.id);
     if (winner.track.video) videos.add(winner.track.video);
