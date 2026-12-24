@@ -150,7 +150,7 @@ export default function Player({
     await playSpotify(track, device, from, active);
     if (active()) setLoading(false);
   }
-  async function play(from: number, searchAgain = retrySearch) {
+  async function play(from: number, searchAgain = retrySearch, failedVideo = resolved.video) {
     stop();
     const id = generation.current;
     setError("");
@@ -164,6 +164,7 @@ export default function Player({
       const result = await resolve(
         searchAgain && !track.linked ? { ...track, video: undefined } : track,
         youtube,
+        searchAgain ? failedVideo : undefined,
       );
       if (generation.current !== id) return;
       setResolved(result);
@@ -214,8 +215,15 @@ export default function Player({
               } else last.current.next(1);
             }
           },
-          onError: () => {
-            if (id === generation.current) setRetrySearch(true);
+          onError: ({ data }) => {
+            if (id !== generation.current) return;
+            if (!searchAgain && !track.linked && youtube && [100, 101, 150].includes(data)) {
+              clearTimeout(timer);
+              setRetrySearch(true);
+              void play(from, true, result.video);
+              return;
+            }
+            setRetrySearch(true);
             fail("This video can’t play here. Try YouTube directly.");
           },
         },

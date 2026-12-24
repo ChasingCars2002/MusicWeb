@@ -220,6 +220,14 @@ export default function Studio(setup: Setup) {
     setHistory(read(localStorage, "cd-history", ["Tame Impala"]));
     setSettings(read(sessionStorage, "cd-settings", settings));
     setConnected(!!spotifySession());
+    const callback = new URLSearchParams(location.hash.slice(1));
+    if (setup.sync && (callback.has("access_token") || callback.has("error_description"))) {
+      setPanel("settings");
+      if (callback.has("error_description")) {
+        setNotice("This account link is invalid or expired. Request a fresh link.");
+        window.history.replaceState({}, "", location.pathname);
+      }
+    }
     const status = new URLSearchParams(location.search).get("spotify");
     if (status) {
       window.history.replaceState({}, "", location.pathname);
@@ -928,14 +936,26 @@ export default function Studio(setup: Setup) {
           <section
             role="dialog"
             aria-modal="true"
+            aria-labelledby="panel-heading"
+            onKeyDown={(event) => {
+              if (event.key !== "Tab") return;
+              const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+                "button:enabled,input:enabled,select:enabled,a[href],summary"
+              )).filter((el) => el.getClientRects().length);
+              const first = controls[0], last = controls[controls.length - 1];
+              if (document.activeElement === (event.shiftKey ? first : last)) {
+                event.preventDefault();
+                (event.shiftKey ? last : first)?.focus();
+              }
+            }}
             className={panel === "settings" ? "dialog" : "drawer"}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="panelTitle">
-              <h2>
+              <h2 id="panel-heading">
                 {panel === "settings" ? "Connections" : panel === "crate" ? "My Crate" : "Play queue"}
               </h2>
-              <button aria-label="Close" onClick={() => setPanel("")}>
+              <button autoFocus aria-label="Close" onClick={() => setPanel("")}>
                 <X />
               </button>
             </div>

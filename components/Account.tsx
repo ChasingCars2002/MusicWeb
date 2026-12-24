@@ -28,6 +28,7 @@ export function Account({
   library: Track[];
   add: (track: Track) => void;
 }) {
+  const [editing, edit] = useState(() => new URLSearchParams(location.hash.slice(1)).get("type") === "recovery");
   const [db] = useState(() => connect(config));
   const [email, address] = useState(""),
     [password, secret] = useState(""),
@@ -40,7 +41,17 @@ export function Account({
     [songs, suggestions] = useState<string[]>([]);
   const [choice, select] = useState("");
   useEffect(() => {
-    const { data } = db.auth.onAuthStateChange((_event, session) => login(session?.user ?? null));
+    const { data } = db.auth.onAuthStateChange((event, session) => {
+      login(session?.user ?? null);
+      if (event === "PASSWORD_RECOVERY") edit(true);
+      if (event === "SIGNED_OUT") {
+        edit(false);
+        join(null);
+        enter("");
+        suggestions([]);
+        secret("");
+      }
+    });
     return () => data.subscription.unsubscribe();
   }, [db]);
   useEffect(() => {
@@ -78,6 +89,24 @@ export function Account({
     busy(true);
     status("");
     try {
+      if (name === "recover") {
+        if (!email.trim()) throw Error("Enter your email address first.");
+        const { error } = await db.auth.resetPasswordForEmail(email.trim(), {
+          redirectTo: location.origin + location.pathname,
+        });
+        if (error) throw error;
+        status("If an account exists, check your email for a password reset link.");
+        return;
+      }
+      if (name === "password" && user) {
+        if (password.length < 8) throw Error("Use at least eight characters.");
+        const { error } = await db.auth.updateUser({ password });
+        if (error) throw error;
+        secret("");
+        edit(false);
+        status("Password updated.");
+        return;
+      }
       if (name === "out") {
         const { error } = await db.auth.signOut({ scope: "local" });
         if (error) throw error;
@@ -161,8 +190,11 @@ export function Account({
           (t: Track) =>
             t &&
             [t.artist, t.title, t.genre, t.cover].every((v) => typeof v === "string") &&
-            (!t.tags || Array.isArray(t.tags)),
+            (!t.tags || (Array.isArray(t.tags) && t.tags.every((tag) => typeof tag === "string"))),
         ) ||
+        (copy.taste?.skippedArtists !== undefined &&
+          (!Array.isArray(copy.taste.skippedArtists) ||
+            !copy.taste.skippedArtists.every((id: unknown) => typeof id === "string"))) ||
         !Object.keys(emptyFeedback).every(
           (k) =>
             Array.isArray(copy.taste?.[k]) && copy.taste[k].every((s: unknown) => typeof s === "string"),
@@ -173,6 +205,7 @@ export function Account({
         ? copy.history.filter((s: unknown) => typeof s === "string").slice(-80)
         : [];
       restore(unique([...crate, ...copy.crate], key), copy.taste, history);
+      status(name === "snapshot" ? "Snapshot restored." : "Cloud profile restored.");
       notify("Crates merged and preferences restored.");
     } catch (e) {
       status(e instanceof Error ? e.message : "Connection unavailable. Your local crate is safe.");
@@ -188,6 +221,11 @@ export function Account({
   return (
     <div className="connections">
       <h3>OffShuffle account</h3>
+      <details>
+        <summary>Privacy and storage</summary>
+        <p>Your crate, history and preferences stay in this browser after sign-out. Use a private window on shared devices. Clearing site data removes local saves.</p>
+        <p>Supabase handles your email and sign-in. Save and backup buttons upload your music and preferences to your account. Room members see songs you share. Music searches, artwork and playback may contact third-party providers including YouTube, Spotify, MusicBrainz, Deezer and Last.fm.</p>
+      </details>
       {!user ? (
         <>
           <p>Optional. Sign in to back up your crate or share songs live.</p>
@@ -198,6 +236,7 @@ export function Account({
             }}
           >
             <input
+              aria-label="Account email"
               type="email"
               value={email}
               autoComplete="email"
@@ -206,6 +245,7 @@ export function Account({
               onChange={(e) => address(e.target.value)}
             />
             <input
+              aria-label="Account password"
               type="password"
               value={password}
               autoComplete="current-password"
@@ -220,9 +260,21 @@ export function Account({
               </button>
             </div>
           </form>
+          {button("recover", "Forgot password?")}
+          {editing && <p>If your link has expired, request a new one.</p>}
         </>
       ) : (
         <>
+          {editing ? (
+            <form onSubmit={(e) => { e.preventDefault(); void action("password"); }}>
+              <label>New password
+                <input type="password" autoComplete="new-password" required minLength={8}
+                  value={password} onChange={(e) => secret(e.target.value)} />
+              </label>
+              <button disabled={pending}>Update password</button>
+              <button type="button" onClick={() => { secret(""); edit(false); }}>Cancel</button>
+            </form>
+          ) : <button onClick={() => edit(true)}>Change password</button>}
           <p>{user.email} · Your local crate stays on this device after sign-out.</p>
           <p>
             Save replaces your cloud profile. Restore merges songs and replaces local feedback and history.
@@ -244,6 +296,7 @@ export function Account({
             with friends.
           </p>
           <input
+            aria-label="Room code"
             placeholder="Room code"
             readOnly={!!room}
             value={code}

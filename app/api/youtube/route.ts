@@ -25,7 +25,7 @@ function parseResults(html: string) {
   return results;
 }
 
-async function lookup(query: string, key: string, format: string) {
+async function lookup(query: string, key: string, format: string, exclude: string) {
   const q = encodeURIComponent(query);
   let results: Video[] = [];
   if (key) {
@@ -69,7 +69,7 @@ async function lookup(query: string, key: string, format: string) {
   }
   const match = results
     .filter(
-      (v) => /^[\w-]{11}$/.test(v.video) && (!v.seconds || v.seconds > (format === formats[2] ? 1200 : 55)),
+      (v) => v.video !== exclude && /^[\w-]{11}$/.test(v.video) && (!v.seconds || v.seconds > (format === formats[2] ? 1200 : 55)),
     )
     .sort((a, b) => score(b) - score(a))[0];
   if (!match) throw new Error("Missing result");
@@ -81,6 +81,7 @@ export async function POST(req: Request) {
   const key = clean(body?.youtube) || process.env.YOUTUBE_API_KEY || "";
   const format = clean(body?.format);
   const id = clean(body?.id);
+  const exclude = clean(body?.exclude, 11);
   try {
     if (body?.action === "top") {
       if (!key) return failure("Connect a YouTube API key to see view counts.");
@@ -100,7 +101,7 @@ export async function POST(req: Request) {
       return failure("Find the video on YouTube and paste its link below, or add a key in Connections.");
     }
     return Response.json(
-      await cached(JSON.stringify([query, key, format]), () => lookup(query, key, format)),
+      await cached(JSON.stringify([query, key, format, exclude]), () => lookup(query, key, format, exclude)),
     );
   } catch (error) {
     if (error instanceof YouTubeError) return failure(error.message);

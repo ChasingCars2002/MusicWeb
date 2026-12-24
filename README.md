@@ -4,7 +4,7 @@ OffShuffle is a Next.js App Router app for exploring artists in a D3 constellati
 
 ## Public site
 
-[Open OffShuffle](https://chasingcars2002.github.io/MusicWeb/). GitHub Pages serves the repository root. Run `npm run build:site` after changing the app and publish `index.html`, `site/app.js`, `site/app.css` and the original artwork under `public/` with your source changes.
+[Open OffShuffle](https://chasingcars2002.github.io/MusicWeb/). GitHub Pages serves the repository root. Run `node --env-file=.env.local site/build.mjs` for the connected site after changing the app and publish `index.html`, `site/app.js`, `site/app.css` and the original artwork under `public/` with your source changes.
 
 This build runs in the visitor’s browser. It uses curated YouTube IDs, pasted videos, and search links. Enter a personal YouTube Data API key in Connections for in-app search. Spotify PKCE uses the full site URL above as its redirect URI, including the trailing slash. Artist autocomplete looks beyond the curated catalog using MusicBrainz. For a track without a video, paste a YouTube link in the player to remember the match on this browser. MusicBrainz and optional Last.fm requests go directly to their providers. Deezer availability depends on browser cross-origin permissions. The Next.js version below includes the server proxy and keyless search helper.
 

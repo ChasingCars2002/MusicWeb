@@ -155,6 +155,18 @@ export default function Discover({
       notify("Preferences only available for this session.");
     }
   }
+  // Record a listen only after continuous playback. Keep the latest feedback
+  // when the listener rates another song during this interval.
+  const latestTaste = useRef(taste);
+  latestTaste.current = taste;
+  useEffect(() => {
+    if (!playing) return;
+    const timer = setTimeout(() => {
+      const f = latestTaste.current;
+      persist({ ...f, recent: unique([key(current), ...f.recent], (id) => id).slice(0, 300) });
+    }, 20000);
+    return () => clearTimeout(timer);
+  }, [playing, current]);
   function close() {
     type("");
     toggle(false);
@@ -325,6 +337,10 @@ export default function Discover({
     if (!session) return;
     const value = action === "blocked" ? byArtist(p.track) : key(p.track);
     const f = { ...taste, [action]: unique([value, ...taste[action]], (v) => v).slice(0, 300) };
+    if (action === "recent") {
+      f.skippedArtists = unique([byArtist(p.track), ...(taste.skippedArtists || [])], (id) => id).slice(0, 12);
+    }
+    if (action === "liked") f.skippedArtists = taste.skippedArtists?.filter((id) => id !== byArtist(p.track));
     persist(f);
     if (action === "liked") {
       run([{ track: p.track, song: true }], session.mode, "", f);

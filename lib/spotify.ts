@@ -151,11 +151,12 @@ export async function playSpotify(t: Track, device: string, position: number, ac
   if (!uri) throw new Error("No Spotify match found. Try YouTube.");
   if (active()) await spotify("play", { device, uri, position: Math.floor(position * 1000) });
 }
-export async function exportSpotify(crate: Track[], id: string, name: string) {
+export async function exportSpotify(crate: Track[], id: string, name: string, progress?: (done: number) => void) {
   const uris: string[] = [];
-  for (const t of crate) {
+  for (const [index, t] of crate.entries()) {
     const uri = await spotifyUri(t);
     if (uri) uris.push(uri);
+    progress?.(index + 1);
   }
   if (!uris.length) throw new Error("Spotify found no matching tracks.");
   const dest = id || (await spotify<Playlist>("create", { name })).id;

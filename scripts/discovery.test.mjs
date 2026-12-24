@@ -68,3 +68,7 @@ assert.ok(again.every((p) => !list.some((prev) => prev.track.artist === p.track.
 const next = batch(dmb, false, "", 1, { ...emptyFeedback, recent: list.map((p) => key(p.track)) });
 assert.ok(next.every((p) => !list.some((prev) => key(prev.track) === key(p.track))));
 console.log("Passed aliases, traits, distinct artists, suppression and repeat checks");
+const disliked = list.map((p) => byArtist(p.track));
+const adjusted = batch(dmb, false, "", 1, { ...emptyFeedback, skippedArtists: disliked });
+assert.ok(adjusted.some(({track}) => !disliked.includes(byArtist(track))));
+console.log(leads.length, "artists in the merged library");

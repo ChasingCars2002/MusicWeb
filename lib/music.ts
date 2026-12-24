@@ -167,7 +167,11 @@ const records: Entry[][] = [
     ["Fontaines D.C.", "Starburster", 2024, 1, 36],
     ["Yard Act", "The Overload", 2022, 1, 64],
     ["Japanese Breakfast", "Be Sweet", 2021, 1, 42],
-    ["Wet Leg", "Chaise Longue", 2021, 1, 39],
+    ["Wet Leg", "Chaise Longue", 2021, 1, 39, "Zd9jeJk2UHQ"],
+    ["The Last Dinner Party", "Nothing Matters", 2023, 1, 41],
+    ["boygenius", "Not Strong Enough", 2023, 1, 32],
+    ["Ethel Cain", "American Teenager", 2022, 0, 39],
+    ["The Warning", "MORE", 2023, 1, 53],
     ["Magdalena Bay", "Image", 2024, 0, 54],
     ["Nation of Language", "Across That Fine Line", 2021, 2, 76],
     ["Geese", "Cowboy Nudes", 2023, 1, 67],
@@ -322,6 +326,14 @@ const records: Entry[][] = [
     ["Remi Wolf", "Sexy Villain", 2021, 3, 43],
     ["Remi Wolf", "Cinderella", 2024, 3, 36],
     ["Remi Wolf", "Liz", 2021, 3, 53],
+    ["Tyla", "Water", 2023, 3, 18, "XoiOOiuH8iI"],
+    ["ILLIT", "Magnetic", 2024, 0, 21, "Vk5-c_v4gMU"],
+    ["Laufey", "From The Start", 2023, 3, 24, "lSD_L-xic9o"],
+    ["ROSÉ", "On The Ground", 2021, 0, 15, "CKZvWhCqx1s"],
+    ["Benson Boone", "Beautiful Things", 2024, 0, 13, "Oa_RSwwpPaA"],
+    ["Doechii", "DENIAL IS A RIVER", 2024, 4, 27],
+    ["FLO", "Cardboard Box", 2022, 3, 46],
+    ["Lola Young", "Messy", 2024, 0, 26],
   ],
 ];
 export const collections: Track[][] = records.map((list, set) =>
@@ -383,12 +395,13 @@ export async function api<T>(endpoint: string, body: object): Promise<T> {
   if (!res.ok) throw new Error(data.error || "Request failed. Try again.");
   return data;
 }
-export async function resolve(t: Track, youtube: string) {
+export async function resolve(t: Track, youtube: string, exclude?: string) {
   if (t.video) return t;
   const result = await api<{ video: string; title: string }>(
     process.env.NEXT_PUBLIC_STATIC_SITE === "true" ? "youtube" : "playback",
     {
       query: queryFor(t),
+      exclude,
       youtube,
       format: t.format,
     },

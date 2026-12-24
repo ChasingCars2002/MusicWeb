@@ -1,6 +1,6 @@
 import { Track, byArtist, collections, key, normalize, unique, searchLibrary } from "./music";
 export type Seed = { track: Track; song: boolean };
-export type Feedback = { blocked: string[]; known: string[]; recent: string[]; liked: string[] };
+export type Feedback = { skippedArtists?: string[]; blocked: string[]; known: string[]; recent: string[]; liked: string[] };
 export const emptyFeedback: Feedback = { blocked: [], known: [], recent: [], liked: [] };
 export const modes = ["Familiar", "Balanced", "Deep cuts", "Surprise me"];
 export type PickSong = { track: Track; reason: string };
@@ -80,7 +80,17 @@ export function recommend(
     ...seeds.map((s) => key(s.track)),
   ]);
   const likes = new Set(feedback.liked);
-  const positives = new Set(pool.filter((t) => likes.has(key(t))).flatMap(traits));
+  const recent = new Set(feedback.recent.slice(0, 20));
+  const recentArtists = new Set<string>();
+  const skipped = new Set(feedback.skippedArtists);
+  const positives = new Map<string, number>();
+  for (const song of pool) {
+    const trackId = key(song);
+    if (recent.has(trackId)) recentArtists.add(byArtist(song));
+    if (likes.has(trackId)) {
+      for (const tag of traits(song)) positives.set(tag, (positives.get(tag) || 0) + 1);
+    }
+  }
   const inputs = seeds.map(({ track, song }) => ({
     track,
     song,
@@ -141,9 +151,11 @@ export function recommend(
     if (!connections[0].reason) continue;
     const affinity =
       connections[0].score + connections.slice(1).reduce((sum, c) => sum + c.score * 0.65, 0);
-    const personal = tags.filter((t) => positives.has(t)).length;
+    const personal = tags.reduce((sum, tag) => sum + Math.min(3, positives.get(tag) || 0), 0);
     const score =
-      affinity +
+      affinity -
+      (skipped.has(id) ? 45 : 0) -
+      (recentArtists.has(id) ? 18 : 0) +
       (connections[0].score > 6 ? 25 : 0) +
       (favored ? 85 : 0) +
       Math.min(15, personal * 3) +

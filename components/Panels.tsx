@@ -90,6 +90,12 @@ export function Connections({
             . Use HTTPS or 127.0.0.1 for local development.
           </p>
           <code>{redirectUrl()}</code>
+          <button onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(redirectUrl());
+              notify("Spotify redirect URI copied");
+            } catch { notify("Select and copy the redirect URI above."); }
+          }}>Copy redirect URI</button>
           {field("spotify", "Spotify client ID")}
           <button
             className="primary"
@@ -239,9 +245,11 @@ export function Crate({
       }
       return;
     }
+    if (!dest && !name.trim()) return notify("Enter a playlist name.");
+    setPlaylist("");
     setBusy("Matching tracks on Spotify…");
     try {
-      const result = await exportSpotify(tracks, dest, name);
+      const result = await exportSpotify(tracks, dest, name.trim(), (done) => setBusy("Matching " + done + " of " + tracks.length + " tracks…"));
       setPlaylist("https://open.spotify.com/playlist/" + result.id);
       notify("Exported " + result.count + " of " + tracks.length + " tracks");
     } catch (e) {
