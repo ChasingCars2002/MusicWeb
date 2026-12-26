@@ -274,6 +274,10 @@ export default function Studio(setup: Setup) {
     const i = queue.findIndex((t) => key(t) === key(current));
     serial.current++;
     setBusy("");
+    if (mode === "Swipe Deck" && queue.length < 2) {
+      setNotice("No more songs fit these filters. Try widening them.");
+      return;
+    }
     const move =
       shuffle && delta > 0 ? 1 + Math.floor(Math.random() * Math.max(1, queue.length - 1)) : delta;
     cue(
@@ -572,8 +576,9 @@ export default function Studio(setup: Setup) {
     const deck = again ? pool : unseen;
     setSkipped(again ? [] : past);
     if (!deck.length) {
-      if (stay) setQueue([current]);
-      else setNotice("No more songs fit these filters. Try widening them.");
+      // The old queue would keep playing songs the filters exclude.
+      setQueue([current]);
+      if (!stay) setNotice("No more songs fit these filters. Try widening them.");
       return;
     }
     if (again && !stay) setNotice("End of deck. Starting another dig.");
