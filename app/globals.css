@@ -817,17 +817,6 @@ kbd {
 .extras button:last-child {
   margin-left: 10px;
 }
-.videoButton {
-  border: 1px solid #373741;
-  background: #1a1a22;
-  padding: 8px 11px;
-  border-radius: 9px;
-  font-size: 12px;
-  margin-right: 8px;
-}
-.videoButton > svg {
-  display: none;
-}
 .youtubeLogo {
   display: grid;
   place-items: center;
@@ -1215,18 +1204,6 @@ kbd {
   .extras button:last-child {
     margin: 0;
   }
-  .videoButton {
-    background: none;
-    border: 0;
-    padding: 0;
-    margin-right: 3px;
-  }
-  .videoButton span {
-    display: none;
-  }
-  .videoButton > svg {
-    display: block;
-  }
   .player {
     gap: 12px;
   }
@@ -1268,7 +1245,7 @@ kbd {
     justify-content: space-evenly;
   }
   .extras input,
-  .extras button:nth-child(2) {
+  .extras .volumeControl {
     display: none;
   }
   .player {
@@ -1486,7 +1463,6 @@ kbd {
   }
 }
 @media (max-width: 390px) {
-  .extras .videoButton,
   .crateBtn svg {
     display: none;
   }
@@ -2124,4 +2100,93 @@ kbd {
   line-height: 1.6;
   overflow-wrap: anywhere;
   margin: 6px 0 14px;
+}
+
+/* Playback source */
+.sources {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid #373741;
+  border-radius: 10px;
+  background: #15151c;
+}
+.extras .sources button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 6px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  opacity: 0.6;
+}
+.extras .sources button[aria-pressed="true"] {
+  background: #2a2935;
+  color: #fff;
+  opacity: 1;
+}
+.spotifyLogo {
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: #1ed760;
+}
+.extras .spotifyLogo svg {
+  width: 10px;
+  height: 10px;
+  color: #0b1510;
+}
+.fallback {
+  color: var(--accent);
+  font-style: normal;
+}
+.extras input:disabled,
+.extras button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.video.embedded .iframeHost {
+  aspect-ratio: auto;
+  min-height: 0;
+  height: 152px;
+}
+.tapHint {
+  margin: 0;
+  padding: 10px 14px 13px;
+  font-size: 13px;
+  color: var(--dim);
+}
+.matching {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-right: auto;
+  margin-left: 14px;
+}
+.matching svg {
+  width: 13px;
+  height: 13px;
+}
+@media (max-width: 1250px) {
+  .sourceLabel {
+    display: none;
+  }
+}
+/* Keep the search menu above the genre tiles that follow it. */
+.intro,
+.controlsBox {
+  position: relative;
+  z-index: 2;
+}
+.previewOnly {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border: 1px solid #45425a;
+  border-radius: 20px;
+  font-size: 11px;
+  color: var(--dim);
 }

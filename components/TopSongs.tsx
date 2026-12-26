@@ -1,12 +1,16 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, CirclePlus, ListOrdered, LoaderCircle, Play, X } from "lucide-react";
-import { api, byArtist, cover, key, normalize, playbackOrder, Track, unique } from "@/lib/music";
+import { api, byArtist, key, normalize, playbackOrder, Track, unique } from "@/lib/music";
+import { playsOn, Provider, sourceName } from "@/lib/playback";
+import Art from "./Art";
 import type { RankedSong } from "@/lib/youtube";
 
 type Props = {
   artist: Track;
   youtube: string;
   serverKey: boolean;
+  provider: Provider;
+  connected: boolean;
   crate: Track[];
   library: Track[];
   onClose: () => void;
@@ -19,6 +23,8 @@ export default function TopSongs({
   artist,
   youtube,
   serverKey,
+  provider,
+  connected,
   crate,
   library,
   onClose,
@@ -115,19 +121,13 @@ export default function TopSongs({
                   onClick={() => play([...tracks.slice(i), ...tracks.slice(0, i)])}
                 >
                   {ranked && <b>{i + 1}</b>}
-                  <img
-                    alt=""
-                    src={t.cover}
-                    onError={(e) => {
-                      if (e.currentTarget.getAttribute("src") !== cover(6)) e.currentTarget.src = cover(6);
-                    }}
-                  />
+                  <Art track={t} />
                   <span>
                     {t.title}
                     <em>
                       {ranked
                         ? songs[i].views.toLocaleString("en-US") + " views"
-                        : [t.year || "", t.video ? "YouTube" : "Search YouTube"]
+                        : [t.year || "", sourceName[playsOn(t, provider, { youtubeSearch: enabled, spotifySearch: connected })]]
                             .filter(Boolean)
                             .join(" · ")}
                     </em>
@@ -149,7 +149,7 @@ export default function TopSongs({
           ) : (
             !enabled && (
               <p>
-                {!tracks.length && "No catalog tracks yet. "}
+                {!tracks.length && "No songs found yet. "}
                 <button onClick={connect}>Connect YouTube</button> for the five most viewed songs.
               </p>
             )

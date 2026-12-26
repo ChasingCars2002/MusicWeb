@@ -1,4 +1,5 @@
 import { api, byArtist, catalog, cover, groupFor, normalize, Track } from "./music";
+import { coreTitle, similarity } from "./search";
 
 const oauth = "cd-oauth";
 const auth = "cd-session";
@@ -139,16 +140,29 @@ export async function importSeeds(action: string, id?: string) {
   if (!output.length) throw new Error("No accessible music found in this selection.");
   return output;
 }
-async function spotifyUri(t: Track) {
+export async function spotifyUri(t: Track) {
   if (t.uri?.startsWith("spotify:track:")) return t.uri;
-  const query =
-    'artist:"' + t.artist + '"' + (t.title.endsWith(" top track") ? "" : ' track:"' + t.title + '"');
-  const res = await spotify<{ tracks: { items: Song[] } }>("search", { query });
-  return res.tracks.items.find((s) => s.artists.some((a) => normalize(a.name) === byArtist(t)))?.uri;
+  const artist = t.artist.replaceAll('"', "");
+  const title = coreTitle(t.title).replaceAll('"', "");
+  const placeholder = t.title.endsWith(" top track");
+  // Field filters are strict, so fall back to plain text before giving up.
+  for (const query of [
+    `artist:"${artist}"` + (placeholder ? "" : ` track:"${title}"`),
+    placeholder ? "" : artist + " " + title,
+  ]) {
+    if (!query) continue;
+    const res = await spotify<{ tracks: { items: Song[] } }>("search", { query });
+    const match = res.tracks.items.find(
+      (s) =>
+        s?.artists.some((a) => similarity(t.artist, a.name) > 0.8) &&
+        (placeholder || similarity(title, coreTitle(s.name)) > 0.8),
+    );
+    if (match) return match.uri;
+  }
 }
 export async function playSpotify(t: Track, device: string, position: number, active: () => boolean) {
   const uri = await spotifyUri(t);
-  if (!uri) throw new Error("No Spotify match found. Try YouTube.");
+  if (!uri) throw new Error("No Spotify match found.");
   if (active()) await spotify("play", { device, uri, position: Math.floor(position * 1000) });
 }
 export async function exportSpotify(crate: Track[], id: string, name: string, progress?: (done: number) => void) {

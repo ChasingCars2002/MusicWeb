@@ -1,6 +1,6 @@
-import { Track, byArtist, catalog, groupFor, key, unique } from "./music";
+import { Track, byArtist, catalog, cover, genres, groupFor, key, unique } from "./music";
 
-type Entry = [string, string[], number, [string, string, number[]?][]];
+type Entry = [string, string[], number, [string, string, number[]?, string?, number?][]];
 
 export async function loadDirectory(signal: AbortSignal) {
   const prefix = process.env.NEXT_PUBLIC_STATIC_SITE === "true" ? "./public/" : "/";
@@ -12,9 +12,21 @@ export async function loadDirectory(signal: AbortSignal) {
 export function unpack(entries: Entry[]) {
   return entries.flatMap(([artist, tags, depth, tracks]) => {
     const genre = groupFor(tags.join(" "));
-    return tracks.map(([title, video, features]) => {
-      const cover = "https://i.ytimg.com/vi/" + video + "/hqdefault.jpg";
-      return { artist, title, video, features, tags, depth, genre, year: 0, cover, portrait: cover };
+    return tracks.map(([title, video, features, spotify, year = 0]): Track => {
+      const image = video && "https://i.ytimg.com/vi/" + video + "/hqdefault.jpg";
+      return {
+        artist,
+        title,
+        features,
+        tags,
+        depth,
+        genre,
+        year,
+        video: video || undefined,
+        uri: spotify ? "spotify:track:" + spotify : undefined,
+        cover: image || cover(genres.indexOf(genre) % 9),
+        portrait: image || undefined,
+      };
     });
   });
 }
@@ -27,6 +39,7 @@ export function buildDirectory(index: Track[]) {
     tags: t.tags ?? artists.get(byArtist(t))?.tags,
     features: recordings.get(key(t))?.features,
     video: t.video || recordings.get(key(t))?.video,
+    uri: t.uri || recordings.get(key(t))?.uri,
   }));
   const tracks = unique([...curated, ...index], key);
   const leads = unique(tracks, byArtist);
@@ -47,7 +60,7 @@ export function buildDirectory(index: Track[]) {
         const score =
           affinity * 100 +
           (same ? 2 : 0) +
-          (track.video ? 0.5 : 0) +
+          (track.video || track.uri ? 0.5 : 0) +
           (track.year && source.year ? 1 / (1 + Math.abs(track.year - source.year)) : 0) +
           Math.random() * 1.5;
         return { track, score, common, same };

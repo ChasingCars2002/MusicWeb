@@ -8,8 +8,9 @@ export async function POST(req: Request) {
   const matches = findSeeds((await serverCatalog()).tracks, q);
   if (matches.length) return Response.json({ matches });
   const res = await discover(
-    new Request(req.url, { method: "POST", body: JSON.stringify({ artist: q, suggest: true }) }),
+    new Request(req.url, { method: "POST", body: JSON.stringify({ artist: q, search: true }) }),
   );
-  const { artists } = await res.json();
-  return Response.json({ matches, artists });
+  if (!res.ok) return res;
+  const { artists, songs } = await res.json();
+  return Response.json({ matches, artists, songs });
 }

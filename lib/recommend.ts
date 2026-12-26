@@ -11,6 +11,8 @@ export type Options = {
   feedback: Feedback;
   related?: Record<string, string[]>;
   salt?: number;
+  /** Whether a song can play in full. Songs limited to a preview rank lower. */
+  full?: (track: Track) => boolean;
 };
 const groups = collections.slice(1).map((c) => new Set(c.map(byArtist)));
 const editorial: Record<string, string[]> = {};
@@ -48,22 +50,37 @@ export function traits(t: Track) {
 }
 export function findSeeds(pool: Track[], q: string): Seed[] {
   const hits = searchLibrary(pool, q);
+  const asArtist = ({ track }: { track: Track }) => ({ track, song: false });
+  const asSong = ({ track }: { track: Track }) => ({ track, song: true });
   if (hits[0]?.rank === 5) {
     const exact = hits.filter((hit) => hit.rank === 5);
-    return [{ track: exact[0].track, song: false },
-      ...exact.slice(0, 6).map(({ track }) => ({ track, song: true }))];
+    const id = byArtist(exact[0].track);
+    // "Dave" should still offer Dave Matthews Band, and "Magic" the song.
+    const others = unique(
+      hits.filter((hit) => hit.rank === 3),
+      (hit) => byArtist(hit.track),
+    ).slice(0, 2);
+    const songs = hits.filter((hit) => hit.rank === 4).slice(0, 2);
+    return [
+      asArtist(exact[0]),
+      ...others.map(asArtist),
+      ...songs.map(asSong),
+      ...exact.filter((hit) => byArtist(hit.track) === id).slice(0, 6).map(asSong),
+    ];
   }
   const artists = unique(
     hits.filter((h) => h.rank === 3 || h.rank === 2),
     (h) => byArtist(h.track),
   ).slice(0, 4);
-  const titleQuery = normalize(q);
-  const songs = hits
-    .filter((h) => h.rank === 4 || h.rank === 1 || normalize(h.track.title).includes(titleQuery))
-    .slice(0, 5);
-  const a = artists.map(({ track }) => ({ track, song: false })),
-    b = songs.map(({ track }) => ({ track, song: true }));
-  return (hits[0]?.rank === 4 ? [...b, ...a] : [...a, ...b]).slice(0, 7);
+  let songs = hits.filter((h) => h.rank === 4 || h.rank === 1).slice(0, 5);
+  // A near miss like "radiohed" lists that artist's songs too.
+  if (!songs.length && artists.length)
+    songs = hits.filter((h) => byArtist(h.track) === byArtist(artists[0].track)).slice(0, 6);
+  return (
+    hits[0]?.rank === 4
+      ? [...songs.map(asSong), ...artists.map(asArtist)]
+      : [...artists.map(asArtist), ...songs.map(asSong)]
+  ).slice(0, 8);
 }
 function distance(a: number[], b: number[]) {
   return Math.min(
@@ -78,7 +95,7 @@ function jitter(value: string, salt: number) {
 }
 export function recommend(
   pool: Track[],
-  { seeds, mode, trait, feedback, related = {}, salt = 0 }: Options,
+  { seeds, mode, trait, feedback, related = {}, salt = 0, full = (t) => !!t.video || !!t.uri }: Options,
 ): PickSong[] {
   if (!seeds.length) return [];
   const excluded = new Set([...seeds.map((s) => byArtist(s.track)), ...feedback.blocked]);
@@ -126,7 +143,9 @@ export function recommend(
       .map((s) => {
         const shared = s.tags.filter((g) => tags.includes(g));
         const scene = groups.some((group) => group.has(id) && group.has(s.id));
-        const linked = related[s.id]?.includes(id);
+        // Providers list the closest artists first.
+        const place = related[s.id]?.indexOf(id) ?? -1;
+        const linked = place >= 0;
         const genre = track.genre === s.track.genre && track.genre !== "Other";
         const delta =
           (s.song || s.track.genre === "Other") && s.track.features?.length && track.features?.length
@@ -158,8 +177,12 @@ export function recommend(
                     ? "Similar rhythmic and acoustic profile to " + s.track.title
                     : "";
         const score =
-          (linked ? 30 : scene ? 21 : 0) +
-          Math.min(34, match.reduce((sum, tag) => sum + specificity(tag), 0) + (genre ? 6 : 0)) +
+          (linked ? 32 - Math.min(12, place * 0.6) : scene ? 21 : 0) +
+          // A direct relation with no style labels is missing data, not a mismatch. It should
+          // trail well-matched relations but still beat artists that only share a tag.
+          (linked && !match.length && !track.tags?.length
+            ? 28
+            : Math.min(34, match.reduce((sum, tag) => sum + specificity(tag), 0) + (genre ? 6 : 0))) +
           (delta === null ? 0 : 20 * (1 - delta) ** 3);
         return { seed: s.id, reason, score: reason ? score : 0 };
       })
@@ -175,7 +198,7 @@ export function recommend(
       (connections[0].score > 6 ? 25 : 0) +
       (favored ? 85 : 0) +
       Math.min(15, personal * 3) +
-      (track.video ? 12 : 0);
+      (full(track) ? 22 : 0);
     const reason = favored ? "Picked for " + trait.toLowerCase() : connections[0].reason;
     const random = jitter(key(track), salt);
     scored.push({

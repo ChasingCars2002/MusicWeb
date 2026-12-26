@@ -47,7 +47,7 @@ for (const name of sample) {
     const picks = batch(track, song);
     for(const {track,reason} of picks){
       recommended.add(byArtist(track));
-      if(track.video) videosFound++;
+      if(track.video||track.uri) videosFound++;
       if(reason.startsWith("More ")) broadOnly++;
     }
     if (picks.length === 5) complete++;

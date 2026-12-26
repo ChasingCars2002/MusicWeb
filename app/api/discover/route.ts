@@ -1,119 +1,142 @@
 import { clean, failure, json } from "@/lib/service";
 import { Track, byArtist, catalog, cover, groupFor, normalize, unique } from "@/lib/music";
+import { similarity, words } from "@/lib/search";
+import {
+  DeezerArtist,
+  DeezerSong,
+  MBArtist,
+  deezer,
+  deezerTrack,
+  depthFromFans as depth,
+  findArtwork,
+  findPreview,
+  listenedTogether,
+  searchMusicBrainz,
+  searchOnline,
+} from "@/lib/providers";
 
-type Artist = { name: string; id: number; picture_medium?: string; nb_fan?: number };
-type Song = {
-  artist: Artist;
-  title: string;
-  rank: number;
-  duration: number;
-  release_date?: string;
-  album: { id: number; cover_medium?: string };
-};
-type MBArtist = {
-  id: string;
-  name: string;
-  tags?: { name: string; count: number }[];
-  "life-span"?: { begin?: string };
-};
 type Relation = { artist?: MBArtist; type: string };
-type Neighbor = { name: string; portrait?: string; listeners?: number; relation: string };
-const deezer = "https://api.deezer.com/";
-const musicbrainz = "https://musicbrainz.org/ws/2/artist/";
+type Neighbor = { name: string; portrait?: string; listeners?: number; relation: string; id?: number };
 const lastfm = "https://ws.audioscrobbler.com/2.0/?format=json&";
 const encode = encodeURIComponent;
-const depth = (listeners: number) =>
-  Math.min(99, Math.max(1, Math.round(130 - 17 * Math.log10(listeners + 1))));
 const local = (artist: string) => catalog.find((t) => byArtist(t) === normalize(artist));
-
-async function suggestArtists(input: string) {
-  // Keep Lucene syntax out of user input. Prefix only the word still being typed.
-  const words = input.toLowerCase().match(/[\p{L}\p{N}]+/gu);
-  if (!words?.length) return [];
-  const query = "artist:(" + words.join(" AND ") + "*)";
-  const result = await json<{ artists: MBArtist[] }>(
-    musicbrainz + "?fmt=json&limit=8&query=" + encode(query),
-  );
-  return unique(result.artists, (artist) => normalize(artist.name)).map((artist) => artist.name);
+// Accept small misspellings, but never a merely related name.
+const sameArtist = (query: string, name: string) => similarity(query, name) >= 0.8;
+function closest<T extends { name: string }>(query: string, list: T[] = []) {
+  return list
+    .filter((a) => a?.name && sameArtist(query, a.name))
+    .sort((a, b) => similarity(query, b.name) - similarity(query, a.name))[0];
 }
 
 async function metadata(name: string) {
-  const response = await json<{ artists: MBArtist[] }>(
-    musicbrainz + "?fmt=json&limit=3&query=" + encode('artist:"' + name.replace(/["\\]/g, "") + '"'),
-  );
-  const artist = response.artists.find((a) => normalize(a.name) === normalize(name));
+  const found = await searchMusicBrainz(name, 10);
+  const artist =
+    closest(name, found) || found.find((a) => a.aliases?.some((alias) => similarity(name, alias.name) >= 0.95));
   if (!artist) return;
   const tags =
     artist.tags
-      ?.sort((a, b) => b.count - a.count)
-      .slice(0, 4)
+      ?.filter((t) => t.count > 0)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6)
       .map((t) => t.name) || [];
-  const info = await json<{ relations: Relation[] }>(
-    musicbrainz + artist.id + "?inc=artist-rels&fmt=json",
-  ).catch(() => null);
+  const [info, together] = await Promise.all([
+    json<{ relations: Relation[] }>(
+      "https://musicbrainz.org/ws/2/artist/" + artist.id + "?inc=artist-rels&fmt=json",
+    ).catch(() => null),
+    listenedTogether(artist.id).catch(() => []),
+  ]);
   const related: Neighbor[] = (info?.relations || [])
-    .filter(
-      (r) => r.artist && /influenc|member|collaboration|support|subgroup|founded|involved/i.test(r.type),
-    )
+    .filter((r) => r.artist && /influenc|member|collaboration|support|subgroup|founded|involved/i.test(r.type))
     .map((r) => ({ name: r.artist!.name, relation: r.type }));
-  return { artist, tags, related };
+  const listeners: Neighbor[] = together.map((name) => ({ name, relation: "Listeners also play" }));
+  return { artist, tags, related, listeners };
 }
 async function tracks(name: string) {
-  const search = await json<{ data: Song[] }>(deezer + "search?q=" + encode(name) + "&limit=12");
-  const first = search.data?.find((t) => normalize(t.artist.name) === normalize(name));
-  if (!first) return;
-  const id = first.artist.id;
-  const [similar, album, top] = await Promise.all([
-    json<{ data: Artist[] }>(deezer + "artist/" + id + "/related?limit=14").catch(() => null),
-    json<{ release_date: string; genres?: { data: { name: string }[] }; tracks?: { data: Song[] } }>(
-      deezer + "album/" + first.album.id,
-    ).catch(() => null),
-    json<{ data: Song[] }>(deezer + "artist/" + id + "/top?limit=15").catch(() => null),
+  const found = await deezer<{ data: DeezerArtist[] }>("search/artist?limit=10&q=" + encode(name));
+  // Tribute acts share names, so prefer the largest following among equal matches.
+  const artist = closest(name, (found.data || []).sort((a, b) => (b.nb_fan || 0) - (a.nb_fan || 0)));
+  if (!artist?.id) return;
+  const [similar, top] = await Promise.all([
+    deezer<{ data: DeezerArtist[] }>("artist/" + artist.id + "/related?limit=20").catch(() => null),
+    deezer<{ data: DeezerSong[] }>("artist/" + artist.id + "/top?limit=20").catch(() => null),
   ]);
+  const songs = unique(
+    (top?.data || []).filter((s) => s.artist?.id === artist.id),
+    (s) => normalize(s.title),
+  );
+  const album = songs[0]?.album
+    ? await deezer<{ genres?: { data: { name: string }[] } }>("album/" + songs[0].album.id + "?limit=1").catch(() => null)
+    : null;
   const related: Neighbor[] = (similar?.data || []).map((a) => ({
     name: a.name,
+    id: a.id,
     portrait: a.picture_medium,
     listeners: a.nb_fan,
     relation: "Similar artist",
   }));
-  const songs = unique(
-    [
-      first,
-      ...(top?.data || search.data),
-      ...(album?.tracks?.data || []).map((t) => ({ ...t, album: first.album })),
-    ],
-    (s) => normalize(s.title),
-  ).filter((t) => t.artist.id === id);
-  return { first, songs, album, related };
+  return { artist, songs, genres: album?.genres?.data?.map((g) => g.name.toLowerCase()) || [], related };
+}
+/** Two popular songs each, so artists outside the catalog can be recommended and played. */
+async function neighborSongs(list: Track[]) {
+  const songs = await Promise.all(
+    list.map((artist) => topTwo(artist).catch(() => [])),
+  );
+  return songs.flat();
+}
+async function topTwo(artist: Track) {
+  let id = artist.deezer;
+  if (!id) {
+    const found = await deezer<{ data: DeezerArtist[] }>("search/artist?limit=5&q=" + encode(artist.artist));
+    id = closest(artist.artist, found.data)?.id;
+  }
+  if (!id) return [];
+  const { data } = await deezer<{ data: DeezerSong[] }>("artist/" + id + "/top?limit=3");
+  const { genre, tags, depth, portrait } = artist;
+  return (data || [])
+    .filter((s) => s.artist?.id === id)
+    .slice(0, 2)
+    .map((s) => deezerTrack(s, { genre, tags, portrait, depth }));
 }
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => null);
-  const name = clean(body?.artist);
-  if (!name) return failure("Enter an artist name.");
-  if (body.suggest) {
-    const artists = await suggestArtists(name).catch(() => []);
-    return Response.json({ artists });
+  if (Array.isArray(body?.neighbors)) {
+    const list: Track[] = body.neighbors
+      .slice(0, 8)
+      .filter((t: any) => clean(t?.artist))
+      .map((t: any) => ({
+        artist: clean(t.artist),
+        deezer: Number.isSafeInteger(t.deezer) ? t.deezer : undefined,
+        genre: clean(t.genre) || "Other",
+        tags: Array.isArray(t.tags) ? t.tags.slice(0, 10).map((v: unknown) => clean(v, 60)).filter(Boolean) : [],
+        depth: Number(t.depth) || 50,
+        portrait: clean(t.portrait, 500) || undefined,
+      }));
+    return Response.json({ songs: await neighborSongs(list) });
   }
-  if (body.artwork) {
+  const name = clean(body?.artist);
+  if (!name || !words(name).length) return failure("Enter an artist or song name.");
+  if (body.search) {
     try {
-      const query =
-        'artist:"' + name.replaceAll('"', "") + '" track:"' + clean(body.artwork).replaceAll('"', "") + '"';
-      const result = await json<{ data: Song[] }>(deezer + "search?limit=1&q=" + encode(query));
-      const song = result.data[0];
-      return Response.json({ cover: song?.album.cover_medium, portrait: song?.artist.picture_medium });
-    } catch {
-      return Response.json({});
+      return Response.json(await searchOnline(name));
+    } catch (error) {
+      return failure((error as Error).message, 503);
     }
   }
+  if (body.preview) {
+    const found = await findPreview(name, clean(body.preview)).catch(() => undefined);
+    return found ? Response.json(found) : failure("No preview found for this song.", 404);
+  }
+  if (body.artwork) return Response.json(await findArtwork(name, clean(body.artwork)).catch(() => ({})));
+
   const token = clean(body?.lastfm) || process.env.LASTFM_API_KEY;
-  const lastParams = "&artist=" + encode(name) + "&api_key=" + encode(token || "");
+  const lastParams = "&autocorrect=1&artist=" + encode(name) + "&api_key=" + encode(token || "");
   const [mb, dz, similar, info] = await Promise.all([
     metadata(name).catch(() => null),
     tracks(name).catch(() => null),
     token
       ? json<{ similarartists: { artist: { name: string }[] } }>(
-          lastfm + "method=artist.getsimilar&limit=12" + lastParams,
+          lastfm + "method=artist.getsimilar&limit=20" + lastParams,
         ).catch(() => null)
       : null,
     token
@@ -123,50 +146,42 @@ export async function POST(req: Request) {
       : null,
   ]);
   const lastName = info?.artist?.name;
-  const artist = dz?.first.artist.name || mb?.artist.name ||
-    (lastName && normalize(lastName) === normalize(name) ? lastName : undefined);
-  if (!artist) return failure("No artist found. Check the spelling or try a starter seed if offline.", 404);
-  const tags = unique([...(mb?.tags || []), ...(dz?.album?.genres?.data || []).map((t) => t.name)], (s) =>
-    s.toLowerCase(),
-  );
-  const known = local(artist);
+  const resolved =
+    dz?.artist.name || mb?.artist.name || (lastName && sameArtist(name, lastName) ? lastName : undefined);
+  if (!resolved) return failure("No artist found. Check the spelling or try a starter seed if offline.", 404);
+  // Keep the catalog's spelling when a provider prefers capitals.
+  const known = local(resolved);
+  const artist = known?.artist || resolved;
+  // Providers can settle on different artists for a misspelled name. Keep one.
+  const brainz = mb && similarity(artist, mb.artist.name) >= 0.9 ? mb : null;
+  const tags = unique([...(brainz?.tags || []), ...(dz?.genres || [])], (s) => s.toLowerCase());
   const genre = known?.genre || groupFor(tags.join(" "));
-  const listeners = Number(info?.artist?.stats?.listeners);
+  const listeners = Number(info?.artist?.stats?.listeners) || dz?.artist.nb_fan || 0;
   const base: Track = {
     artist,
-    mbid: mb && normalize(mb.artist.name)===normalize(artist) ? mb.artist.id : undefined,
+    mbid: brainz?.artist.id,
+    deezer: dz?.artist.id,
     genre,
     tags,
     title: artist + " top track",
     depth: listeners ? depth(listeners) : (known?.depth ?? 50),
     year: 0,
-    portrait: known?.portrait || dz?.first.artist.picture_medium,
-    cover: known?.cover || dz?.first.album.cover_medium || cover(5),
+    portrait: known?.portrait || dz?.artist.picture_medium,
+    cover: known?.cover || dz?.songs[0]?.album?.cover_medium || cover(5),
   };
-  const songs: Track[] = (dz?.songs || []).map((track) => ({
-    ...base,
-    title: track.title,
-    duration: track.duration,
-    cover: track.album.cover_medium || base.cover,
-    year: parseInt(
-      track.release_date || (track.album.id === dz?.first.album.id ? dz.album?.release_date : "") || "0",
-    ),
-    depth: listeners
-      ? depth(listeners)
-      : track.rank
-        ? Math.max(1, 100 - Math.round(track.rank / 10000))
-        : base.depth,
+  const songs: Track[] = (dz?.songs || []).map((song) => ({
+    ...deezerTrack(song, { genre, tags, portrait: base.portrait, cover: base.cover }),
+    artist,
+    mbid: base.mbid,
   }));
-  // On static hosting Deezer may block cross-origin requests. MusicBrainz
-  // recordings supplement the local catalog with individual songs.
-  if (!songs.length && mb?.artist.id) {
+  // When Deezer is unreachable, MusicBrainz singles still give individual songs.
+  if (!songs.length && brainz) {
     type Recording = { title: string; "first-release-date"?: string; length?: number };
     const results = await json<{ recordings: Recording[] }>(
       "https://musicbrainz.org/ws/2/recording/?fmt=json&limit=20&query=" +
-        encode("arid:" + mb.artist.id + " AND primarytype:single"),
+        encode("arid:" + brainz.artist.id + " AND primarytype:single"),
     ).catch(() => null);
-    const recordings = unique(results?.recordings || [], (r) => normalize(r.title));
-    for (const recording of recordings) {
+    for (const recording of unique(results?.recordings || [], (r) => normalize(r.title))) {
       songs.push({
         ...base,
         title: recording.title,
@@ -175,28 +190,38 @@ export async function POST(req: Request) {
       });
     }
   }
-  const related: Neighbor[] = [
-    ...(similar?.similarartists?.artist || []).map((a) => ({
-      name: a.name,
-      relation: "Last.fm similarity",
-    })),
-    ...(dz?.related || []),
-    ...(mb?.related || []),
-  ];
-  const neighbors = unique(related, (n) => normalize(n.name))
-    .filter((n) => normalize(n.name) !== normalize(artist))
-    .slice(0, 18)
+  // Artists named by several sources are the strongest matches.
+  const votes = new Map<string, { neighbor: Neighbor; score: number }>();
+  for (const [list, weight] of [
+    [(similar?.similarartists?.artist || []).map((a) => ({ name: a.name, relation: "Last.fm similarity" })), 1],
+    [dz?.related || [], 1],
+    [brainz?.listeners || [], 0.9],
+    [brainz?.related || [], 0.5],
+  ] as [Neighbor[], number][]) {
+    list.forEach((neighbor, i) => {
+      const id = normalize(neighbor.name || "");
+      if (!id || id === normalize(artist)) return;
+      const row = votes.get(id);
+      const score = weight / (1 + i / 8);
+      votes.set(id, { neighbor: { ...neighbor, ...row?.neighbor }, score: score + (row?.score || 0) });
+    });
+  }
+  const neighbors = Array.from(votes.values())
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 30)
     .map(
-      (n, i): Track => ({
+      ({ neighbor: n }, i): Track => ({
         ...(local(n.name) || {
           artist: n.name,
           title: n.name + " top track",
           year: 0,
+          // Its real styles are unknown. Copying this artist's tags would fake a perfect match.
           genre,
           depth: n.listeners ? depth(n.listeners) : 50,
           cover: n.portrait || cover(5 + (i % 4)),
           portrait: n.portrait,
         }),
+        deezer: n.id,
         relation: n.relation,
       }),
     );

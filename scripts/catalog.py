@@ -1,4 +1,8 @@
-"""Build the compact artist index from the two CSV files documented in README."""
+"""Build the compact artist index from the three CSV files documented in README.
+
+Usage: catalog.py songs.csv genres.csv tracks.csv
+Each track is [title, YouTube ID or "", features, Spotify track ID or "", release year or 0].
+"""
 import ast
 import csv
 import json
@@ -43,6 +47,35 @@ sertanejo:Marília Mendonça|Zé Neto & Cristiano|Ana Castela|Maiara & Maraisa|Z
     for name in names.split('|'):
         genres[norm(name)] = [tag]
 
+def spotify_id(uri):
+    match = re.fullmatch(r'(?:spotify:track:)?([A-Za-z0-9]{22})', uri or '')
+    return match[1] if match else ''
+
+
+def base_title(title):
+    """Drop remaster notes, which only get in the way of search and de-duplication."""
+    return re.sub(r'\s+(?:-\s+|[(\[])(?:\d{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?\b[^)\]]*[)\]]?$', '', title, flags=re.I).strip()
+
+
+def feature_row(row):
+    features = [round(float(row["tempo"] or 0))] + [
+        round(float(row[k] or 0)*10) for k in ("energy", "acousticness", "danceability", "instrumentalness")]
+    return features if features[0] else []
+
+
+# The track snapshot supplies release years and thousands of extra artists.
+MIN_POPULARITY = 50
+years, extra = {}, defaultdict(list)
+with open(sys.argv[3], encoding="utf-8-sig") as source:
+    for row in csv.DictReader(source):
+        lead, song, year = ast.literal_eval(row["artists"])[0], base_title(row["name"].strip()), int(row["year"])
+        popularity, pair = int(row["popularity"]), (norm(lead), norm(song))
+        years[row["id"]] = year
+        # Reissues carry later dates, so the earliest listing is the best estimate.
+        years[pair] = min(year, years.get(pair, year))
+        if popularity >= MIN_POPULARITY and all(pair) and len(song) <= 105 and spotify_id(row["id"]):
+            extra[lead].append((popularity, song, row["id"], feature_row(row)))
+
 artists = defaultdict(list)
 with open(sys.argv[1], encoding="utf-8-sig") as source:
     for row in csv.DictReader(source):
@@ -62,21 +95,41 @@ with open(sys.argv[1], encoding="utf-8-sig") as source:
             continue
         features = [round(float(row["Tempo"] or 0))] + [
             round(float(row[k] or 0)*10) for k in ("Energy","Acousticness","Danceability","Instrumentalness")]
-        artists[name].append((row["official_video"] == "True", float(row["Views"] or 0), song, video[1], features if features[0] else []))
+        track_id = spotify_id(row["Uri"])
+        year = years.get((norm(name), norm(base_title(song)))) or years.get(track_id, 0)
+        artists[name].append((row["official_video"] == "True", float(row["Views"] or 0), song, video[1], features if features[0] else [], track_id, year))
 
 output = []
 for name, songs in sorted(artists.items()):
     tracks, seen = [], set()
-    for _, views, title, video, features in sorted(songs, reverse=True):
+    for _, views, title, video, features, track_id, year in sorted(songs, reverse=True):
         if norm(title) in seen or video in seen:
             continue
         seen.update([norm(title), video])
-        tracks.append([title, video, features])
+        tracks.append([title, video, features, track_id, year])
         if len(tracks) == 8:
             break
     peak = max(s[1] for s in songs)
     depth = 90 - 10 * sum(peak >= n for n in (100000, 500000, 1000000, 5000000, 10000000, 50000000, 100000000, 500000000))
     output.append([name, genres.get(norm(name), [])[:10], depth, tracks])
+
+known = {norm(name) for name, _, _, _ in output}
+for name, songs in sorted(extra.items()):
+    tags = genres.get(norm(name), [])
+    # Without a style label an artist cannot be matched to anything.
+    if norm(name) in known or not tags:
+        continue
+    known.add(norm(name))
+    tracks, seen = [], set()
+    for popularity, title, track_id, features in sorted(songs, reverse=True):
+        if norm(title) in seen:
+            continue
+        seen.add(norm(title))
+        tracks.append([title, "", features, track_id, years[(norm(name), norm(title))]])
+        if len(tracks) == 4:
+            break
+    peak = max(s[0] for s in songs)
+    output.append([name, tags[:6], max(5, min(90, round((95 - peak) * 1.6))), tracks])
 
 Path("public/artists.json").write_text("[\n" + ",\n".join(
     json.dumps(a, ensure_ascii=False, separators=(',', ':')) for a in output
