@@ -15,18 +15,25 @@ export function useSpotifyLikes(connected: boolean, playing: boolean, onLiked: (
     if (!connected) return;
     // Likes from before connecting stay out. "Saved tracks" in Connections imports those.
     let latest: number | undefined;
+    const connectedAt = Date.now();
+    let first = true;
     let checked = 0;
     let busy = false;
     let live = true;
     const run = async () => {
+      // The first list sets the starting point by Spotify's clock. If that check fails or
+      // waits for a hidden tab, connection time stands in so later likes are not lost.
+      const starting = first;
+      first = false;
       if (busy || document.hidden || Date.now() - checked < 5000) return;
       busy = true;
       try {
         const songs = await likedSongs();
         if (!live) return;
-        const since = latest;
-        latest = Math.max(since || 0, ...songs.map((song) => song.added));
-        const fresh = since === undefined ? [] : songs.filter((song) => song.added > since);
+        const newest = Math.max(0, ...songs.map((song) => song.added));
+        const since = latest ?? (starting ? newest : connectedAt);
+        latest = Math.max(since, newest);
+        const fresh = songs.filter((song) => song.added > since);
         if (fresh.length) report.current(fresh.map((song) => song.track));
       } catch {
         /* The next check tries again. */

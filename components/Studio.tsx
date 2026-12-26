@@ -244,7 +244,7 @@ export default function Studio(setup: Setup) {
       (!!a.uri && a.uri === b.uri) ||
       (byArtist(a) === byArtist(b) && normalize(coreTitle(a.title)) === normalize(coreTitle(b.title)));
     const added = liked
-      .filter((song) => !crate.some((t) => same(t, song)))
+      .filter((song, i) => ![...crate, ...liked.slice(0, i)].some((t) => same(t, song)))
       // The version already playing here keeps its video and artwork.
       .map((song) => (same(current, song) ? current : directory.byTrack.get(key(song)) || song));
     if (!added.length) return;
