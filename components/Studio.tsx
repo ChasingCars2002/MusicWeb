@@ -47,6 +47,8 @@ import { Seed } from "@/lib/recommend";
 import { bestMatch } from "@/lib/providers";
 import { Provider } from "@/lib/playback";
 import { searchOnline, useOnlineSearch } from "./useOnlineSearch";
+import { useSpotifyLikes } from "./useSpotifyLikes";
+import { coreTitle } from "@/lib/search";
 import Art from "./Art";
 import Graph from "./Graph";
 import TopSongs from "./TopSongs";
@@ -236,6 +238,21 @@ export default function Studio(setup: Setup) {
     setCrate(exists ? crate.filter((t) => key(t) !== key(track)) : [track, ...crate]);
     setNotice(exists ? "Removed from My Crate" : "Saved to My Crate");
   }
+  useSpotifyLikes(connected, playing, (liked) => {
+    // Spotify can hold several IDs for one song, so titles count as well.
+    const same = (a: Track, b: Track) =>
+      (!!a.uri && a.uri === b.uri) ||
+      (byArtist(a) === byArtist(b) && normalize(coreTitle(a.title)) === normalize(coreTitle(b.title)));
+    const added = liked
+      .filter((song) => !crate.some((t) => same(t, song)))
+      // The version already playing here keeps its video and artwork.
+      .map((song) => (same(current, song) ? current : directory.byTrack.get(key(song)) || song));
+    if (!added.length) return;
+    setCrate((old) => unique([...added, ...old], key));
+    setNotice(
+      (added.length === 1 ? added[0].title : added.length + " songs") + " saved to My Crate from Spotify",
+    );
+  });
   function cue(track: Track, autoplay = true, start = 0) {
     const listed = track.format ? undefined : directory.byTrack.get(key(track));
     // Crates saved by older versions lack some identifiers.

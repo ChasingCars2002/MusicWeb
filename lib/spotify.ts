@@ -105,40 +105,45 @@ export type Playlist = { name: string; id: string };
 export async function playlists() {
   return (await spotify<{ items: Playlist[] }>("list")).items.filter(Boolean);
 }
+function toTrack(artist: Artist, song?: Song): Track {
+  const base = catalog.find((t) => byArtist(t) === normalize(artist.name)) || {
+    artist: artist.name,
+    genre: groupFor(artist.genres?.join(" ") || ""),
+    year: 0,
+    depth: 100 - (artist.popularity ?? 50),
+    title: artist.name + " top track",
+    portrait: artist.images?.[0]?.url,
+    cover: artist.images?.[0]?.url || cover(6),
+  };
+  if (!song) return base;
+  return {
+    ...base,
+    video: undefined,
+    uri: song.uri,
+    title: song.name,
+    year: parseInt(song.album.release_date) || 0,
+    duration: song.duration_ms / 1000,
+    cover: song.album.images[0]?.url || base.cover,
+  };
+}
 export async function importSeeds(action: string, id?: string) {
   const { items } = await spotify<{ items: (Artist | { track?: Song; item?: Song })[] }>(action, { id });
-  const output: Track[] = [];
-  for (const row of items) {
-    if (!row) continue;
+  const output = items.flatMap((row) => {
+    if (!row) return [];
     const song = "name" in row ? undefined : row.item || row.track;
     const artist = "name" in row ? row : song?.artists?.[0];
-    if (!artist) continue;
-    const known = catalog.find((t) => byArtist(t) === normalize(artist.name));
-    const base = known || {
-      artist: artist.name,
-      genre: groupFor(artist.genres?.join(" ") || ""),
-      year: 0,
-      depth: 100 - (artist.popularity ?? 50),
-      title: artist.name + " top track",
-      portrait: artist.images?.[0]?.url,
-      cover: artist.images?.[0]?.url || cover(6),
-    };
-    output.push(
-      song
-        ? {
-            ...base,
-            video: undefined,
-            uri: song.uri,
-            title: song.name,
-            year: parseInt(song.album.release_date) || 0,
-            duration: song.duration_ms / 1000,
-            cover: song.album.images[0]?.url || base.cover,
-          }
-        : base,
-    );
-  }
+    return artist ? [toTrack(artist, song)] : [];
+  });
   if (!output.length) throw new Error("No accessible music found in this selection.");
   return output;
+}
+/** The newest Liked Songs, latest first, with the time each was liked. */
+export async function likedSongs() {
+  const { items } = await spotify<{ items: { added_at: string; track?: Song; item?: Song }[] }>("saved");
+  return items.flatMap((row) => {
+    const song = row?.item || row?.track;
+    return song?.artists?.[0] ? [{ added: Date.parse(row.added_at) || 0, track: toTrack(song.artists[0], song) }] : [];
+  });
 }
 export async function spotifyUri(t: Track) {
   if (t.uri?.startsWith("spotify:track:")) return t.uri;
