@@ -12,7 +12,7 @@ const code = await build({
   platform: "node",
   format: "esm",
 });
-const { lookup, byArtist, normalize, key, unpack, buildDirectory, findSeeds, recommend, emptyFeedback } =
+const { lookup, byArtist, normalize, key, unpack, buildDirectory, findSeeds, recommend, emptyFeedback, fitsFilters, noFilters, depthBands, openInSpotify } =
   await import(
     "data:text/javascript;base64," + Buffer.from(code.outputFiles[0].contents).toString("base64")
   );
@@ -116,6 +116,22 @@ const filtered = batch(spiro, false, "", 1, {
 assert.equal(filtered.length, 5);
 assert.ok(filtered.every(p => !consumed.includes(key(p.track))));
 assert.equal(findSeeds(tracks, "sienna spiro die on")[0].track.title, "Die On This Hill");
+
+// Recent artists are indexed, and house acts lead to each other.
+for (const name of ["maxstyler", "oddmob", "chappellroan", "doechii"]) assert.ok(byName.get(name), name);
+const scene = batch(byName.get("maxstyler"));
+assert.equal(scene.length, 5);
+assert.ok(scene.every(p => p.track.tags.some(tag => /house/.test(tag))));
+
+assert.equal(tracks.filter(t => fitsFilters(t, noFilters)).length, tracks.length);
+const tens = tracks.filter(t => fitsFilters(t, { era: 2010, band: "Deep cuts", genres: ["Electronic", "Latin"] }));
+assert.ok(tens.length > 0);
+assert.ok(tens.every(t => t.year >= 2010 && t.year < 2020 && t.depth >= 60 && ["Electronic", "Latin"].includes(t.genre)));
+// Every song belongs to exactly one obscurity band.
+assert.ok(tracks.every(t => depthBands.filter(b => fitsFilters(t, { ...noFilters, band: b.label })).length === 1));
+assert.equal(openInSpotify({ artist: "A&B", title: "Song (feat. C)" }), "https://open.spotify.com/search/A%26B%20Song");
+assert.equal(openInSpotify({ artist: "A", title: "B", uri: "spotify:track:3qhf5WajCHsJibQ7cQ2qYS" }), "https://open.spotify.com/track/3qhf5WajCHsJibQ7cQ2qYS");
+
 const realFetch = globalThis.fetch;
 try {
   globalThis.fetch = async () => Response.json({

@@ -5,16 +5,11 @@ Each track is [title, YouTube ID or "", features, Spotify track ID or "", releas
 """
 import ast
 import csv
-import json
 import re
 import sys
-import unicodedata
 from collections import defaultdict
-from pathlib import Path
 
-
-def norm(text):
-    return ''.join(c for c in unicodedata.normalize("NFD", text.lower()) if c.isalnum())
+from recent import add_recent, norm, write
 
 
 with open(sys.argv[2], encoding="utf-8-sig") as source:
@@ -131,7 +126,5 @@ for name, songs in sorted(extra.items()):
     peak = max(s[0] for s in songs)
     output.append([name, tags[:6], max(5, min(90, round((95 - peak) * 1.6))), tracks])
 
-Path("public/artists.json").write_text("[\n" + ",\n".join(
-    json.dumps(a, ensure_ascii=False, separators=(',', ':')) for a in output
-) + "\n]\n", encoding="utf8")
+write(add_recent(output))
 print(len(output), sum(len(t) for _, _, _, t in output), sum(bool(g) for _, g, _, _ in output))

@@ -26,6 +26,7 @@ import {
   artistQuery,
   youtubeId,
   youtubeLink,
+  openInSpotify,
   spotifyLink,
 } from "@/lib/music";
 import { bestMatch } from "@/lib/providers";
@@ -807,6 +808,7 @@ export default function Discover({
                         {t.artist} ·{" "}
                         {t.depth >= 60 ? "Deep cut" : t.depth >= 35 ? "Off the radar" : "Popular"}
                         {spotifyLink(t) && <> · <a href={spotifyLink(t)} target="_blank" rel="noreferrer">Spotify ↗</a></>}
+                        {!full(t) && !spotifyLink(t) && <> · <a href={openInSpotify(t)} target="_blank" rel="noreferrer">Open in Spotify ↗</a></>}
                         {!t.video && <> · <a href={youtubeLink(t)} target="_blank" rel="noreferrer">Search YouTube ↗</a></>}
                       </em>
                       <p>
