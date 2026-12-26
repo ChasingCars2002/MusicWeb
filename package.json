@@ -7,6 +7,7 @@
     "build": "next build",
     "build:site": "node site/build.mjs",
     "start": "next start",
+    "test": "node --test scripts/playback.test.mjs scripts/discovery.test.mjs scripts/check-supabase.test.mjs",
     "typecheck": "tsc --noEmit --incremental false"
   },
   "dependencies": {

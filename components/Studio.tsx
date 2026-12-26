@@ -28,6 +28,7 @@ import {
   defaults,
   formats,
   genres,
+  groupFor,
   key,
   normalize,
   playbackOrder,
@@ -43,6 +44,10 @@ import { buildDirectory, loadDirectory } from "@/lib/directory";
 import { Account } from "./Account";
 import Discover from "./Discover";
 import { Seed } from "@/lib/recommend";
+import { bestMatch } from "@/lib/providers";
+import { Provider } from "@/lib/playback";
+import { searchOnline, useOnlineSearch } from "./useOnlineSearch";
+import Art from "./Art";
 import Graph from "./Graph";
 import TopSongs from "./TopSongs";
 import Player, { Selection } from "./Player";
@@ -51,7 +56,7 @@ import { Deck, Explorer } from "./Modes";
 
 type Mode = "Discover" | "Constellation" | "Swipe Deck" | "Explorer";
 type Panel = "crate" | "settings" | "queue" | "seeds" | "filters" | "search" | "";
-type Discovery = { track: Track; neighbors: Track[]; songs: Track[] };
+type Discovery = { track: Track; neighbors: Track[]; songs: Track[]; extra?: Track[] };
 export type Setup = {
   sync?: { url: string; anon: string };
   client: string;
@@ -72,6 +77,15 @@ function read<T>(storage: Storage, name: string, fallback: T): T {
     return fallback;
   }
 }
+function sharedTags(tracks: Track[]) {
+  const counts = new Map<string, number>();
+  for (const t of tracks) for (const tag of t.tags || []) counts.set(tag, 1 + (counts.get(tag) || 0));
+  return Array.from(counts)
+    .filter(([, n]) => n > 1)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([tag]) => tag);
+}
 export default function Studio(setup: Setup) {
   const [mode, setMode] = useState<Mode>("Discover");
   const [launch, sendSeeds] = useState<Seed[] | null>(null);
@@ -84,6 +98,18 @@ export default function Studio(setup: Setup) {
   const [ready, setReady] = useState(false);
   const [settings, setSettings] = useState<Settings>({ youtube: "", lastfm: "", spotify: setup.client });
   const [connected, setConnected] = useState(false);
+  const [provider, setProvider] = useState<Provider>("youtube");
+  function chooseProvider(next: Provider) {
+    setProvider(next);
+    try {
+      localStorage.setItem("offshuffle-provider", JSON.stringify(next));
+    } catch {
+      /* The choice still applies until reload. */
+    }
+  }
+  // Only the Next.js server can search YouTube without a key.
+  const youtubeSearch =
+    !!settings.youtube || setup.hasYoutube || process.env.NEXT_PUBLIC_STATIC_SITE !== "true";
   const [crate, setCrate] = useState<Track[]>([]);
   const [history, setHistory] = useState<string[]>(["Tame Impala"]);
   const [nodes, setNodes] = useState(initial);
@@ -91,7 +117,6 @@ export default function Studio(setup: Setup) {
   const [showTop, setShowTop] = useState(false);
   const [graphId, setGraphId] = useState(0);
   const [hidden, setHidden] = useState<string[]>([]);
-  const [artwork, setArtwork] = useState<Record<string, string>>({});
   const [index, setIndex] = useState<Track[]>([]);
   const directory = useMemo(() => buildDirectory(index), [index]);
   useEffect(() => {
@@ -116,33 +141,6 @@ export default function Studio(setup: Setup) {
   const serial = useRef(0);
   const input = useRef<HTMLInputElement>(null);
   const current = selection.track;
-  const display = artwork[key(current)] ? { ...current, cover: artwork[key(current)] } : current;
-  useEffect(() => {
-    if (
-      !current.cover.startsWith("/") ||
-      artwork[key(current)] ||
-      (!selection.autoplay && mode !== "Swipe Deck")
-    )
-      return;
-    const controller = new AbortController();
-    const delay = setTimeout(() => {
-      fetch("/api/discover", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({ artist: current.artist, artwork: current.title }),
-      })
-        .then((r) => r.json())
-        .then((data) => {
-          if (data.cover) setArtwork((old) => ({ ...old, [key(current)]: data.cover }));
-        })
-        .catch(() => {});
-    }, 350);
-    return () => {
-      clearTimeout(delay);
-      controller.abort();
-    };
-  }, [current, selection.autoplay, mode, artwork]);
   const saved = crate.some((t) => key(t) === key(current));
   const library = useMemo(
     () => unique([...matches, ...directory.tracks, ...remote, ...crate], key),
@@ -152,11 +150,11 @@ export default function Studio(setup: Setup) {
     () =>
       search
         ? unique(
-            searchLibrary([...library, ...nodes], search).map((hit) => hit.track),
+            searchLibrary(library, search).map((hit) => hit.track),
             byArtist,
           ).slice(0, 5)
         : [],
-    [search, nodes, library],
+    [search, library],
   );
   const sceneMatches = useMemo(() => {
     const query = normalize(search);
@@ -172,54 +170,29 @@ export default function Studio(setup: Setup) {
       .map((x) => x.t);
     start(playbackOrder(picks, settings.youtube).slice(0, 30));
   }
-  const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [lookingUp, setLookingUp] = useState(false);
-  useEffect(() => {
-    setSuggestions([]);
-    setLookingUp(false);
-    const artist = artistQuery(search);
-    if (
-      panel !== "search" ||
-      artist.length < 3 ||
-      /https?:|spotify:| - /i.test(artist) ||
-      results.some((t) => byArtist(t) === normalize(artist))
-    )
-      return;
-    let active = true;
-    setLookingUp(true);
-    const timer = setTimeout(async () => {
-      try {
-        const data = await api<{ artists: string[] }>("discover", { artist, suggest: true });
-        if (active)
-          setSuggestions(
-            data.artists
-              .filter((name) => !results.some((t) => byArtist(t) === normalize(name)))
-              .slice(0, Math.max(2, 5 - results.length)),
-          );
-      } catch {
-        // Enter still runs full discovery if autocomplete is unavailable.
-      } finally {
-        if (active) setLookingUp(false);
-      }
-    }, 500);
-    return () => {
-      active = false;
-      clearTimeout(timer);
+  const { found, searching: lookingUp } = useOnlineSearch(search, panel === "search");
+  const suggestions = useMemo(() => {
+    const seen = new Set(results.map(byArtist));
+    return {
+      artists: found.artists.filter((a) => !seen.has(normalize(a.name))).slice(0, 3),
+      songs: found.songs.slice(0, 4).map((t) => directory.byTrack.get(key(t)) || t),
     };
-  }, [panel, search, results]);
+  }, [found, results, directory]);
   useEffect(() => {
-    const recent = read<{ time: number; data: Discovery }[]>(localStorage, "offshuffle-scenes", []);
+    const recent = read<{ time: number; data: Discovery }[]>(localStorage, "offshuffle-scenes-v2", []);
     setRemote(
       recent
         .filter((item) => Date.now() - item.time < 7 * 86400000)
-        .flatMap(({ data }) => [...data.songs, ...data.neighbors])
-        .slice(0, 350),
+        .flatMap(({ data }) => [...data.songs, ...data.neighbors, ...(data.extra || [])])
+        .slice(0, 900),
     );
+    localStorage.removeItem("offshuffle-scenes");
     setCrate(read(localStorage, "cd-crate", []));
     setMatches(read(localStorage, "cd-video-matches", []));
     setHistory(read(localStorage, "cd-history", ["Tame Impala"]));
     setSettings(read(sessionStorage, "cd-settings", settings));
     setConnected(!!spotifySession());
+    if (read<Provider>(localStorage, "offshuffle-provider", "youtube") === "spotify") setProvider("spotify");
     const callback = new URLSearchParams(location.hash.slice(1));
     if (setup.sync && (callback.has("access_token") || callback.has("error_description"))) {
       setPanel("settings");
@@ -258,16 +231,18 @@ export default function Studio(setup: Setup) {
     return () => clearTimeout(id);
   }, [notice]);
   function save(track: Track, onlyAdd = false) {
-    if (artwork[key(track)]) track = { ...track, cover: artwork[key(track)] };
     const exists = crate.some((t) => key(t) === key(track));
     if (exists && onlyAdd) return;
     setCrate(exists ? crate.filter((t) => key(t) !== key(track)) : [track, ...crate]);
     setNotice(exists ? "Removed from My Crate" : "Saved to My Crate");
   }
   function cue(track: Track, autoplay = true, start = 0) {
-    if (!track.video && !track.format) track = directory.byTrack.get(key(track)) || track;
+    const listed = track.format ? undefined : directory.byTrack.get(key(track));
+    // Crates saved by older versions lack some identifiers.
+    if (listed && !track.linked)
+      track = { ...track, video: track.video || listed.video, uri: track.uri || listed.uri };
     const matched = matches.find((item) => key(item) === key(track));
-    select({ track: track.linked ? track : matched || track, start, autoplay });
+    select({ track: track.linked || !matched ? track : { ...matched, uri: track.uri }, start, autoplay });
   }
   function step(delta: number) {
     const i = queue.findIndex((t) => key(t) === key(current));
@@ -324,7 +299,7 @@ export default function Studio(setup: Setup) {
   }
   async function discover(artist: string) {
     const id = normalize(artist);
-    const storageKey = "offshuffle-scenes";
+    const storageKey = "offshuffle-scenes-v2";
     const recent = read<{ id: string; time: number; data: Discovery }[]>(
       localStorage,
       storageKey,
@@ -334,17 +309,36 @@ export default function Studio(setup: Setup) {
     if (saved && !settings.lastfm && Date.now() - saved.time < 3600000) return saved.data;
     try {
       const data = await api<Discovery>("discover", { artist, lastfm: settings.lastfm });
-      data.neighbors = data.neighbors.map((n) => ({
-        ...(directory.byName.get(byArtist(n)) || n),
-        relation: n.relation,
-      }));
+      const listed = data.neighbors.map((n) => directory.byName.get(byArtist(n)));
+      // An artist without style labels borrows the ones its neighbors agree on.
+      if (!data.track.tags?.length) {
+        const tags = sharedTags(listed.flatMap((n) => (n ? [n] : [])));
+        const styled = (t: Track) => (t.tags?.length ? t : { ...t, tags, genre: groupFor(tags.join(" ")) });
+        data.track = styled(data.track);
+        data.songs = data.songs.map(styled);
+        data.neighbors = data.neighbors.map((n) => ({ ...n, genre: data.track.genre }));
+      }
+      const missing = data.neighbors.filter((_, i) => !listed[i]).slice(0, 8);
+      data.neighbors = data.neighbors.map((n, i) => ({ ...(listed[i] || n), relation: n.relation }));
+      if (missing.length) {
+        const { songs } = await api<{ songs: Track[] }>("discover", { neighbors: missing }).catch(() => ({
+          songs: [] as Track[],
+        }));
+        data.extra = songs;
+        const playable = new Map(unique(songs, byArtist).map((t) => [byArtist(t), t]));
+        data.neighbors = data.neighbors.map((n) => ({ ...(playable.get(byArtist(n)) || n), relation: n.relation }));
+      }
       if (data.songs.length || data.neighbors.length) {
-        setRemote((old) => unique([...data.songs, ...data.neighbors, ...old], key).slice(0, 350));
+        setRemote((old) => unique([...data.songs, ...data.neighbors, ...(data.extra || []), ...old], key).slice(0, 900));
         try {
           localStorage.setItem(
             storageKey,
             JSON.stringify(
-              [{ id, time: Date.now(), data }, ...recent.filter((item) => item.id !== id)].slice(0, 25),
+              // Read again because lookups for several artists can finish together.
+              [
+                { id, time: Date.now(), data },
+                ...read<typeof recent>(localStorage, storageKey, []).filter((item) => item.id !== id),
+              ].slice(0, 25),
             ),
           );
         } catch {
@@ -379,7 +373,7 @@ export default function Studio(setup: Setup) {
         track = data.track;
         cue(track);
       }
-      setRemote((old) => unique([...data.songs, ...data.neighbors, ...old], key).slice(0, 350));
+      setRemote((old) => unique([...data.songs, ...data.neighbors, ...old], key).slice(0, 900));
       const fresh = data.neighbors
         .filter((t) => !initialNodes.some((n) => byArtist(n) === byArtist(t)))
         .slice(0, 5);
@@ -455,7 +449,7 @@ export default function Studio(setup: Setup) {
     const value = artistQuery(phrase);
     if (!value) return;
     if (playlistId(value)) return importMusic("tracks", value);
-    const [match] = searchLibrary([...library, ...nodes], value);
+    const [match] = searchLibrary(library, value);
     if (match?.rank >= 4) return explore(match.track, true);
     if (value === search.trim() && sceneMatches.length > 1) return startScene();
     setPanel("");
@@ -491,16 +485,18 @@ export default function Studio(setup: Setup) {
         return explore(linked, true);
       }
       setBusy("Looking up " + value + "…");
-      const response = await discover(value);
+      // The words may name a song, or an artist under a slightly different spelling.
+      const best = await searchOnline(value).then((result) => bestMatch(value, result), () => undefined);
       if (id !== serial.current) return;
-      const { track, neighbors, songs } = response;
-      setRemote((old) => unique([...songs, ...neighbors, ...old], key).slice(0, 350));
+      if (best && "song" in best) return explore(directory.byTrack.get(key(best.song)) || best.song, true);
+      const { track, neighbors, songs } = await discover(best?.artist.name || value);
+      if (id !== serial.current) return;
       start(unique([track, ...neighbors, ...songs, ...directory.neighbors(track)], key));
       setShowTop(true);
     } catch (e) {
       if (id === serial.current) {
         if (video) setNotice("Playing the link without artist metadata.");
-        else if (match?.rank === 3) return explore(match.track, true);
+        else if (match) return explore(match.track, true);
         else if (value.includes(" - ")) {
           const [artist, ...title] = value.split(" - ");
           void explore(
@@ -643,6 +639,7 @@ export default function Studio(setup: Setup) {
           }}
           active={mode === "Discover"}
           library={library}
+          abilities={{ youtubeSearch, spotifySearch: connected }}
           ready={index.length > 0}
           {...{ launch, home, crate, playing, current, submit, discover, save }}
           notify={setNotice}
@@ -675,6 +672,8 @@ export default function Studio(setup: Setup) {
                 artist={current}
                 youtube={settings.youtube}
                 serverKey={setup.hasYoutube}
+                provider={provider}
+                connected={connected}
                 crate={crate}
                 library={library}
                 save={save}
@@ -766,17 +765,27 @@ export default function Studio(setup: Setup) {
                         <ArrowRight />
                       </button>
                     ))}
-                    {suggestions.map((name) => (
-                      <button key={name} onClick={() => submit(name)}>
-                        <Disc3 />
+                    {suggestions.artists.map((a) => (
+                      <button key={a.name} onClick={() => submit(a.name)}>
+                        <img src={a.portrait || cover(6)} alt="" />
                         <span>
-                          {name}
-                          <em>MusicBrainz</em>
+                          {a.name}
+                          <em>{a.hint && a.hint !== search ? "Artist · " + a.hint : "Artist"}</em>
                         </span>
                         <ArrowRight />
                       </button>
                     ))}
-                    {lookingUp && <p role="status">Looking for artists…</p>}
+                    {suggestions.songs.map((t) => (
+                      <button key={"song" + key(t)} onClick={() => explore(t, true)}>
+                        <Art track={t} />
+                        <span>
+                          {t.title}
+                          <em>Song · {t.artist}</em>
+                        </span>
+                        <ArrowRight />
+                      </button>
+                    ))}
+                    {lookingUp && <p role="status">Searching beyond the catalog…</p>}
                     {search && (
                       <button onClick={() => submit(search)}>
                         <Search /> Search for “{search.slice(0, 36)}”
@@ -879,7 +888,7 @@ export default function Studio(setup: Setup) {
           </>
         ) : mode === "Swipe Deck" ? (
           <Deck
-            track={display}
+            track={current}
             hook={hook}
             onHook={() => {
               setHook(!hook);
@@ -909,8 +918,10 @@ export default function Studio(setup: Setup) {
         )}
       </section>
       <Player
-        artwork={display.cover}
-        premium={connected && !!settings.premium}
+        connected={connected}
+        provider={provider}
+        setProvider={chooseProvider}
+        youtubeSearch={youtubeSearch}
         selection={selection}
         playing={playing}
         setPlaying={setPlaying}
@@ -978,6 +989,8 @@ export default function Studio(setup: Setup) {
             {panel === "settings" ? (
               <Connections
                 {...{
+                  provider,
+                  setProvider: chooseProvider,
                   settings,
                   setup,
                   connected,

@@ -1,4 +1,5 @@
 import { request } from "@/lib/transport";
+import starters from "./starters.json";
 
 export type Track = {
   artist: string;
@@ -13,13 +14,14 @@ export type Track = {
   video?: string;
   linked?: boolean;
   uri?: string;
+  deezer?: number;
   duration?: number;
   format?: string;
   tags?: string[];
   relation?: string;
 };
 
-export type Settings = { youtube: string; lastfm: string; spotify: string; premium?: boolean };
+export type Settings = { youtube: string; lastfm: string; spotify: string };
 export const genres = [
   "Psych Pop",
   "Indie Rock",
@@ -78,40 +80,7 @@ export function unique<T>(items: T[], id: (item: T) => string) {
 }
 export const byArtist = (track: Track) => normalize(track.artist);
 
-const aliases = new Map([
-  ["dmb", "Dave Matthews Band"],
-  ["sienaspiro", "Sienna Spiro"],
-  ["remiwolfe", "Remi Wolf"],
-]);
-export function artistQuery(input: string) {
-  const trimmed = input.trim();
-  return aliases.get(normalize(trimmed)) || trimmed;
-}
-
-// Tracks are immutable in the catalog. Reuse normalized text across keystrokes.
-const searchText = new WeakMap<Track, { artist: string; title: string }>();
-export function searchLibrary(list: Track[], input: string) {
-  const query = normalize(artistQuery(input));
-  if (!query) return [];
-  const matches = list
-    .map((track) => {
-      let fields = searchText.get(track);
-      if (!fields) {
-        fields = { artist: byArtist(track), title: normalize(track.title) };
-        searchText.set(track, fields);
-      }
-      const { artist, title } = fields;
-      let rank = 0;
-      if (artist === query) rank = 5;
-      else if (artist + title === query || title + artist === query || title === query) rank = 4;
-      else if (artist.startsWith(query)) rank = 3;
-      else if (artist.includes(query)) rank = 2;
-      else if (title.includes(query) || (artist + title).startsWith(query)) rank = 1;
-      return { track, rank };
-    })
-    .filter((match) => match.rank);
-  return unique(matches, ({ track }) => key(track)).sort((a, b) => b.rank - a.rank || Number(!!b.track.video) - Number(!!a.track.video));
-}
+export { artistQuery, searchLibrary } from "./search";
 export const groupFor = (tag: string) => {
   if (!tag) return "Other";
   if (/latin|reggaeton|mexican|sertanejo|cumbia|salsa|bachata|brazil|pagode/i.test(tag)) return genres[8];
@@ -343,6 +312,10 @@ const records: Entry[][] = [
     ["Lola Young", "Messy", 2024, 0, 26],
   ],
 ];
+function starterUri(artist: string, title: string) {
+  const id = (starters as Record<string, string>)[[artist, title, formats[0]].join("::").toLowerCase()];
+  return id && "spotify:track:" + id;
+}
 export const collections: Track[][] = records.map((list, set) =>
   list.map(([artist, title, year, genre, depth, video, duration], i) => ({
     artist,
@@ -351,6 +324,8 @@ export const collections: Track[][] = records.map((list, set) =>
     genre: genres[genre],
     depth,
     video,
+    // Spotify IDs from the track snapshot, keyed like key().
+    uri: starterUri(artist, title),
     duration,
     cover: cover(
       set && i >= 15
@@ -365,10 +340,11 @@ export const collections: Track[][] = records.map((list, set) =>
           : undefined,
   })),
 );
-// Pages has no keyless server search. Prioritize immediately playable tracks.
+// Pages has no keyless server search. Prioritize tracks that can play in full.
 export function playbackOrder(list: Track[], youtubeKey: string) {
   if (process.env.NEXT_PUBLIC_STATIC_SITE !== "true" || youtubeKey) return list;
-  return [...list.filter((t) => t.video), ...list.filter((t) => !t.video)];
+  const ready = (t: Track) => !!t.video || !!spotifyLink(t);
+  return [...list.filter(ready), ...list.filter((t) => !ready(t))];
 }
 // Keep provider identifiers separate from discovery scenes and YouTube IDs.
 const spiroSingles: [string, string][] = [

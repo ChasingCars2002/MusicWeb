@@ -2,10 +2,13 @@ import { useState } from "react";
 import { ArrowRight, Box, Check, Copy, Disc3, Download, ExternalLink, Music2, Play } from "lucide-react";
 import { resolve, Settings, Track, youtubeLink } from "@/lib/music";
 import { connect, disconnect, exportSpotify, Playlist, playlists, redirectUrl } from "@/lib/spotify";
+import { Provider, sourceName } from "@/lib/playback";
 import type { Setup } from "./Studio";
 import { Rows } from "./Modes";
 
 type ConnectionProps = {
+  provider: Provider;
+  setProvider: (provider: Provider) => void;
   settings: Settings;
   setup: Setup;
   connected: boolean;
@@ -17,6 +20,8 @@ type ConnectionProps = {
   notify: (s: string) => void;
 };
 export function Connections({
+  provider,
+  setProvider,
   settings,
   setup,
   connected,
@@ -28,7 +33,7 @@ export function Connections({
   notify,
 }: ConnectionProps) {
   const [url, setUrl] = useState(pendingList);
-  function field(id: Exclude<keyof Settings, "premium">, example: string) {
+  function field(id: keyof Settings, example: string) {
     return (
       <input
         aria-label={id === "spotify" ? "Spotify client ID" : id + " API key"}
@@ -43,6 +48,27 @@ export function Connections({
   return (
     <div className="connections">
       <p>Optional keys are kept in this tab’s session. You can dig without an account.</p>
+      <h3>
+        <Play />
+        Play songs with
+      </h3>
+      <div className="tags" role="group" aria-label="Preferred player">
+        {(["youtube", "spotify"] as const).map((name) => (
+          <button
+            key={name}
+            className="chip"
+            aria-pressed={provider === name}
+            onClick={() => setProvider(name)}
+          >
+            {sourceName[name]}
+          </button>
+        ))}
+      </div>
+      <p>
+        If a song isn’t available on your choice, OffShuffle tries the other service, then a 30-second
+        preview. Spotify plays full songs when you’re signed in to Spotify in this browser, and previews
+        otherwise.
+      </p>
       <h3>
         <Disc3 />
         Spotify {connected && <Check />}
@@ -63,27 +89,21 @@ export function Connections({
             onClick={() => {
               disconnect();
               setConnected(false);
-              setSettings({ ...settings, premium: false });
             }}
           >
             Disconnect
           </button>
-          <button
-            className="chip"
-            aria-pressed={!!settings.premium}
-            onClick={() => setSettings({ ...settings, premium: !settings.premium })}
-          >
-            Spotify Premium playback {settings.premium ? "on" : "off"}
-          </button>
           <p>
-            Premium plays studio tracks through Spotify. Live sessions, mixes and pasted videos use YouTube.
+            Premium accounts get full songs with volume and seek controls. Free accounts play through
+            Spotify’s embedded player.
           </p>
           {busy && <p>{busy}</p>}
         </div>
       ) : (
         <>
           <p>
-            Register this exact redirect URI in the{" "}
+            Optional. Connect to import your music, export crates, find any song on Spotify and use Premium
+            playback. Register this exact redirect URI in the{" "}
             <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">
               Spotify dashboard
             </a>

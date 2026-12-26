@@ -27,8 +27,11 @@ import {
   youtubeId,
   youtubeLink,
   spotifyLink,
-  api,
 } from "@/lib/music";
+import { bestMatch } from "@/lib/providers";
+import { searchOnline, useOnlineSearch } from "./useOnlineSearch";
+import Art from "./Art";
+import { Abilities, playbackPlan } from "@/lib/playback";
 import { playlistId } from "@/lib/spotify";
 import {
   Seed,
@@ -41,10 +44,11 @@ import {
   PickSong,
 } from "@/lib/recommend";
 
-type Session = { sources: Seed[]; picks: PickSong[]; mode: number; trait: string };
+type Session = { sources: Seed[]; picks: PickSong[]; mode: number; trait: string; salt?: number };
 type Props = {
   saveAll: (tracks: Track[]) => void;
   library: Track[];
+  abilities: Abilities;
   ready: boolean;
   crate: Track[];
   current: Track;
@@ -79,12 +83,13 @@ function read<T>(key: string, fallback: T): T {
   }
 }
 const named = (pool: Track[], name: string) => pool.find((t) => byArtist(t) === normalize(name));
-function artwork(t: Track, i: number) {
-  return t.video ? "https://i.ytimg.com/vi/" + t.video + "/hqdefault.jpg" : t.cover || cover(i);
+function artwork(t: Track) {
+  return t.video ? "https://i.ytimg.com/vi/" + t.video + "/hqdefault.jpg" : t.cover;
 }
 export default function Discover({
   saveAll,
   library,
+  abilities,
   ready,
   crate,
   current,
@@ -108,11 +113,12 @@ export default function Discover({
   const [history, remember] = useState<Seed[]>([]);
   const [busy, wait] = useState(false);
   const [cursor, move] = useState(0);
-  const [remote, setRemote] = useState<string[]>([]);
+  const [matching, setMatching] = useState(false);
   const [relations, connect] = useState<Record<string, string[]>>({});
   const input = useRef<HTMLInputElement>(null),
     page = useRef<HTMLDivElement>(null),
     generation = useRef(0);
+  const full = (t: Track) => playbackPlan(t, "youtube", abilities)[0] !== "preview";
   const pool = useMemo(
     () => library.filter((t) => !t.format && !t.title.endsWith(" top track")),
     [library],
@@ -133,6 +139,19 @@ export default function Discover({
     () => (query.trim() && !/https?:|spotify:/i.test(query) ? findSeeds(pool, text) : []),
     [query, text, pool],
   );
+  const { found, searching } = useOnlineSearch(text, open && !phrase);
+  // Online results the catalog does not already list.
+  const remote = useMemo(() => {
+    const seen = new Set(hits.map((h) => (h.song ? key(h.track) : byArtist(h.track))));
+    const artists = found.artists.filter((a) => !seen.has(normalize(a.name))).slice(0, 3);
+    const songs = found.songs.filter((t) => !seen.has(key(t))).slice(0, hits.length ? 3 : 5);
+    const rows: { id: string; title: string; note: string; image?: string; song?: Track }[] = [
+      ...artists.map((a) => ({ id: "a" + a.name, title: a.name, note: "Artist", image: a.portrait, song: undefined })),
+      ...songs.map((t) => ({ id: "s" + key(t), title: t.title, note: t.artist, image: t.cover, song: t })),
+    ];
+    const best = bestMatch(text, { artists, songs });
+    return best && "song" in best ? rows.sort((a, b) => Number(!!b.song) - Number(!!a.song)) : rows;
+  }, [found, hits, text]);
   const sources = session?.sources || [];
   const picks = session?.picks || [];
   const options = unique(
@@ -202,10 +221,12 @@ export default function Discover({
     }
     if (session && !keep) trail([...stack.slice(-14), session]);
     const feedback = { ...f, liked: unique([...crate.map(key), ...f.liked], (s) => s) };
-    const choices = recommend(pool, { seeds: next, mode, trait, feedback, related, salt });
+    const choices = recommend(pool, { seeds: next, mode, trait, feedback, related, salt, full });
     if (trait && !choices.some((p) => traits(p.track).includes(trait)))
       notify("No close matches for this quality. Showing related picks.");
-    show({ sources: next, mode, trait, picks: choices });
+    const created = { sources: next, mode, trait, picks: choices, salt };
+    show(created);
+    refinable.current = created;
     const updated = unique([...next, ...history], (s) => key(s.track) + s.song).slice(0, 15);
     remember(updated);
     try {
@@ -279,37 +300,9 @@ export default function Discover({
     return () => window.removeEventListener("keydown", keys);
   }, [active]);
   useEffect(() => {
-    setRemote([]);
     move(hits.length ? 0 : -1);
-    if (
-      phrase ||
-      query.trim().length < 3 ||
-      !open ||
-      hits.some((h) => byArtist(h.track) === normalize(artistQuery(query))) ||
-      /https?:|spotify:/i.test(query)
-    )
-      return;
-    let live = true;
-    const timer = setTimeout(
-      () =>
-        api<{ artists: string[] }>("discover", { artist: query, suggest: true })
-          .then((data) => {
-            if (live)
-              setRemote(
-                data.artists
-                  .filter((n) => !hits.some((h) => byArtist(h.track) === normalize(n)))
-                  .slice(0, 2),
-              );
-          })
-          .catch(() => {}),
-      550,
-    );
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [query, open, hits]);
-  async function lookup(value: string) {
+  }, [query, hits]);
+  async function lookup(value: string, exact = false) {
     if (!value.trim() || busy) return;
     if (playlistId(value) || youtubeId(value)) {
       close();
@@ -321,25 +314,103 @@ export default function Discover({
     wait(true);
     toggle(false);
     try {
-      const { track, neighbors } = await discover(artistQuery(value));
+      let name = artistQuery(value);
+      if (!exact) {
+        // The words may name a song, or an artist under a slightly different spelling.
+        const best = await searchOnline(name).then((result) => bestMatch(name, result), () => undefined);
+        if (id !== generation.current) return;
+        if (best && "song" in best) {
+          wait(false);
+          return lookupSong(best.song);
+        }
+        if (best) name = best.artist.name;
+      }
+      const data = await discover(name);
       if (id !== generation.current) return;
-      const links = { ...relations, [byArtist(track)]: neighbors.map(byArtist) };
-      connect(links);
-      run(
-        unique([...sources, { track, song: false }], (s) => byArtist(s.track)),
-        session?.mode ?? 1,
-        "",
-        taste,
-        links,
-      );
+      addSeed({ track: data.track, song: false }, data);
     } catch {
       if (id === generation.current) setMiss(value);
     } finally {
       if (id === generation.current) wait(false);
     }
   }
+  function pickRemote({ title, song }: { title: string; song?: Track }) {
+    void (song ? lookupSong(song) : lookup(title, true));
+  }
+  async function lookupSong(track: Track) {
+    const id = ++generation.current;
+    wait(true);
+    toggle(false);
+    // The catalog copy has style labels and playable links.
+    const listed = pool.find((t) => key(t) === key(track));
+    const data = await discover(track.artist).catch(() => null);
+    if (id !== generation.current) return;
+    const { genre, tags, depth } = data?.track || track;
+    addSeed({ track: listed || { ...track, genre, tags, depth }, song: true }, data);
+    wait(false);
+  }
+  function addSeed(seed: Seed, data: { track: Track; neighbors: Track[] } | null) {
+    if (sources.some((s) => byArtist(s.track) === byArtist(seed.track))) {
+      close();
+      notify("That artist is already in your mix.");
+      return;
+    }
+    const links = data ? { ...relations, [byArtist(seed.track)]: data.neighbors.map(byArtist) } : relations;
+    connect(links);
+    // Freshly found songs join the pool on the next render. The effect below matches again then.
+    run([...sources, seed].slice(0, 5), session?.mode ?? 1, "", taste, links);
+  }
+  // Picks appear at once from the catalog. Live similar artists then refine
+  // them, unless the listener has already started using the set.
+  const refinable = useRef<Session | null>(null);
+  useEffect(() => {
+    if (!session || refinable.current !== session) return;
+    const missing = unique(sources, (s) => byArtist(s.track)).filter((s) => !relations[byArtist(s.track)]);
+    if (!missing.length) return;
+    let live = true;
+    setMatching(true);
+    void Promise.all(
+      missing.map(async ({ track }): Promise<[string, string[]]> => {
+        const data = await discover(track.artist).catch(() => null);
+        return [byArtist(track), data?.neighbors.map(byArtist) || []];
+      }),
+    ).then((rows) => {
+      if (!live) return;
+      connect((old) => ({ ...old, ...Object.fromEntries(rows) }));
+      setMatching(false);
+    });
+    return () => {
+      live = false;
+      setMatching(false);
+    };
+  }, [session?.sources]);
+  useEffect(() => {
+    if (!session || refinable.current !== session || !sources.some((s) => relations[byArtist(s.track)]?.length))
+      return;
+    // A saved pick stays where the listener left it.
+    if (picks.some((p) => crate.some((c) => key(c) === key(p.track)))) return;
+    const feedback = { ...taste, liked: unique([...crate.map(key), ...taste.liked], (s) => s) };
+    const better = recommend(pool, {
+      seeds: sources,
+      mode: session.mode,
+      trait: session.trait,
+      feedback,
+      related: relations,
+      salt: session.salt,
+      full,
+    });
+    if (better.length < picks.length || better.every((p, i) => p.track === picks[i]?.track)) return;
+    const next = { ...session, picks: better };
+    refinable.current = next;
+    set(next);
+  }, [relations]);
+  function listen(tracks: Track[]) {
+    refinable.current = null;
+    play(tracks);
+  }
   function react(p: PickSong, action: "known" | "blocked" | "recent" | "liked") {
     if (!session) return;
+    refinable.current = null;
     const value = action === "blocked" ? byArtist(p.track) : key(p.track);
     const f = { ...taste, [action]: unique([value, ...taste[action]], (v) => v).slice(0, 300) };
     if (action === "recent") {
@@ -357,6 +428,7 @@ export default function Discover({
       trait: session.trait,
       mode: session.mode,
       related: relations,
+      full,
       feedback: {
         ...f,
         liked: [...f.liked, ...crate.map(key)],
@@ -418,7 +490,8 @@ export default function Discover({
         onSubmit={(e) => {
           e.preventDefault();
           if (hits[cursor]) choose(hits[cursor]);
-          else void lookup(remote[cursor - hits.length] || text);
+          else if (remote[cursor - hits.length]) pickRemote(remote[cursor - hits.length]);
+          else void lookup(text);
         }}
       >
         <Search />
@@ -465,7 +538,7 @@ export default function Discover({
       </form>
       {miss && !open && (
         <p role="status" className="lookupMiss">
-          Couldn’t verify “{miss.slice(0, 60)}”. Try the artist’s full name or another song.
+          Couldn’t find “{miss.slice(0, 60)}”. Try the artist’s full name or another song.
           {" "}<a href={"https://open.spotify.com/search/" + encodeURIComponent(miss)}
             target="_blank" rel="noreferrer">Check Spotify ↗</a>
         </p>
@@ -479,7 +552,7 @@ export default function Discover({
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => choose(s)}
             >
-              <img alt="" src={artwork(s.track, i)} onError={(e) => (e.currentTarget.src = cover(i))} />
+              <Art track={s.track} src={artwork(s.track)} />
               <span>
                 {label(s)}
                 <em>{s.song ? s.track.artist : "Artist"}</em>
@@ -487,16 +560,29 @@ export default function Discover({
               <ArrowRight />
             </button>
           ))}
-          {remote.map((n, i) => (
+          {remote.length > 0 && <small>More online</small>}
+          {remote.map((row, i) => (
             <button
-              key={n}
+              key={row.id}
               className={i + hits.length === cursor ? "highlight" : ""}
-              onClick={() => lookup(n)}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => pickRemote(row)}
             >
-              {n}
-              <em>MusicBrainz</em>
+              <img
+                alt=""
+                src={row.image || cover(6)}
+                onError={(e) => {
+                  if (e.currentTarget.getAttribute("src") !== cover(6)) e.currentTarget.src = cover(6);
+                }}
+              />
+              <span>
+                {row.title}
+                <em>{row.note}</em>
+              </span>
+              <ArrowRight />
             </button>
           ))}
+          {searching && <p role="status">Searching beyond the catalog…</p>}
           <button onClick={() => lookup(text)}>
             <Search />
             Search online for “{text.slice(0, 28)}”
@@ -689,10 +775,15 @@ export default function Discover({
             <div className="pickList">
               <div className="apart">
                 <h1>Your picks</h1>
+                {matching && (
+                  <small role="status" className="matching">
+                    <RefreshCw className="spin" /> Checking similar artists
+                  </small>
+                )}
                 <button
                   disabled={!picks.length}
                   className="primary"
-                  onClick={() => play(picks.map((p) => p.track))}
+                  onClick={() => listen(picks.map((p) => p.track))}
                 >
                   <Play /> Play all
                 </button>
@@ -705,20 +796,23 @@ export default function Discover({
                     <button
                       className="pickArt"
                       aria-label={"Play " + t.title}
-                      onClick={() => play([...picks.slice(i), ...picks.slice(0, i)].map((p) => p.track))}
+                      onClick={() => listen([...picks.slice(i), ...picks.slice(0, i)].map((p) => p.track))}
                     >
-                      <img src={artwork(t, i)} alt="" onError={(e) => (e.currentTarget.src = cover(i))} />
+                      <Art track={t} src={artwork(t)} />
                       {playing && key(current) === key(t) ? <AudioLines /> : <Play />}
                     </button>
                     <div className="pickInfo">
-                      <button onClick={() => play([t])}>{t.title}</button>
+                      <button onClick={() => listen([t])}>{t.title}</button>
                       <em>
                         {t.artist} ·{" "}
                         {t.depth >= 60 ? "Deep cut" : t.depth >= 35 ? "Off the radar" : "Popular"}
                         {spotifyLink(t) && <> · <a href={spotifyLink(t)} target="_blank" rel="noreferrer">Spotify ↗</a></>}
                         {!t.video && <> · <a href={youtubeLink(t)} target="_blank" rel="noreferrer">Search YouTube ↗</a></>}
                       </em>
-                      <p>{p.reason}</p>
+                      <p>
+                        {p.reason}
+                        {!full(t) && <span className="previewOnly">30-sec preview</span>}
+                      </p>
                       <div className="rate">
                         <button onClick={() => react(p, "liked")}>More like this</button>
                         <button onClick={() => react(p, "known")}>Already know it</button>

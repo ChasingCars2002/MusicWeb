@@ -6,7 +6,7 @@ OffShuffle is a Next.js App Router app for exploring artists in a D3 constellati
 
 [Open OffShuffle](https://chasingcars2002.github.io/MusicWeb/). GitHub Pages serves the repository root. Run `node --env-file=.env.local site/build.mjs` for the connected site after changing the app and publish `index.html`, `site/app.js`, `site/app.css` and the original artwork under `public/` with your source changes.
 
-This build runs in the visitor’s browser. It uses curated YouTube IDs, pasted videos, and search links. Enter a personal YouTube Data API key in Connections for in-app search. Spotify PKCE uses the full site URL above as its redirect URI, including the trailing slash. Artist autocomplete looks beyond the curated catalog using MusicBrainz. For a track without a video, paste a YouTube link in the player to remember the match on this browser. MusicBrainz and optional Last.fm requests go directly to their providers. Deezer availability depends on browser cross-origin permissions. The Next.js version below includes the server proxy and keyless search helper.
+This build runs in the visitor’s browser. Every indexed song carries a Spotify track ID and many also carry a YouTube ID, so either service can play it without a key. Enter a personal YouTube Data API key in Connections for in-app video search. Spotify PKCE uses the full site URL above as its redirect URI, including the trailing slash. Search looks beyond the catalog using Deezer, MusicBrainz and iTunes. For a track without a video, paste a YouTube link in the player to remember the match on this browser. Searches and the names of your starting artists go directly from the browser to Deezer, MusicBrainz, ListenBrainz, iTunes and optional Last.fm. Deezer has no cross-origin headers, so the static site loads its JSONP output, which runs a script from api.deezer.com. The Next.js version below calls these providers from the server and adds keyless YouTube search.
 
 ## Run locally
 
@@ -19,12 +19,20 @@ npm run dev -- --hostname 127.0.0.1
 
 Open http://127.0.0.1:3000. Use `NODE_USE_ENV_PROXY=1` when the machine requires an HTTP proxy. Run `npm run typecheck` to check types. Stop the development server before `npm run build`, then use `npm start` for production.
 
+## Playback
+
+Pick **YouTube** or **Spotify** in the player bar or in Connections. The choice is remembered in this browser. If a song cannot start on that service, OffShuffle tries the other one, then a 30-second iTunes or Deezer preview. The player names the source whenever it differs from your choice.
+
+- **Spotify without setup** uses the official embedded player. Listeners signed in to Spotify in the same browser hear full songs, others hear a preview. Some browsers require a tap inside the embed first. Its volume follows the device.
+- **Spotify connected** can also find songs that have no stored ID. Premium accounts on supported desktop browsers use the Web Playback SDK with volume and seek. Other accounts fall back to the embed.
+- **Live sessions, mixes and pasted videos** always use YouTube first.
+
 ## Connections
 
 All integrations are optional. Add the variables in `.env.local` before startup, or enter your own values under Connections for the current browser session.
 
 - **YouTube** plays full videos in the official visible iframe. Direct links and curated IDs can play immediately. Other tracks use server-side search. The keyless lookup depends on public YouTube results and can fail on restricted networks. A `YOUTUBE_API_KEY` with YouTube Data API v3 enabled makes API search the first choice. Region, embedding and autoplay restrictions still apply. Use the player’s direct link if a video cannot play here.
-- **Spotify** uses authorization code with PKCE. Register a Web API app with the exact callback shown in Connections, for example `http://127.0.0.1:3000/callback`. Use HTTPS on a deployed domain. Set `SPOTIFY_CLIENT_ID` or enter the public client ID in Connections. The browser keeps tokens in session storage. Import top artists, liked tracks or an accessible playlist. Spotify controls playlist access by account and app mode. Exports match artists and song names, skip unavailable tracks and show the count. Enable Spotify playback in Connections for Premium studio playback.
+- **Spotify** uses authorization code with PKCE. Register a Web API app with the exact callback shown in Connections, for example `http://127.0.0.1:3000/callback`. Use HTTPS on a deployed domain. Set `SPOTIFY_CLIENT_ID` or enter the public client ID in Connections. The browser keeps tokens in session storage. Import top artists, liked tracks or an accessible playlist. Spotify controls playlist access by account and app mode. Exports match artists and song names, skip unavailable tracks and show the count.
 - **Metadata** comes from the Deezer public API, MusicBrainz and optionally Last.fm with `LASTFM_API_KEY`. Server caches are in memory for an hour. MusicBrainz requests are spaced by at least one second per process. The local catalog uses editorial obscurity estimates, generated artist illustrations and cover art when metadata is unavailable. Live discovery can use Last.fm listeners and Deezer rank.
 
 ## Controls
@@ -39,14 +47,19 @@ Explorer ranks up to 15 matching tracks by obscurity. Narrow filters may have fe
 
 The two builds load `public/artists.json` separately from the application. Type a name, track, or exact style such as **grunge**, **k-pop** or **house** into search. Select **Explore** on a style to shuffle its artists. Shared tags, especially rare ones, guide the graph. Hover over a node to see matching tags. The graph recenters on the next selection when it reaches 40 nodes.
 
-The index adds 1,951 artists and 12,736 track links before merging with the starter catalog. It contains facts extracted from the [Spotify and YouTube snapshot](https://www.kaggle.com/datasets/salvatorerastelli/spotify-and-youtube) and the [Spotify genre snapshot](https://www.kaggle.com/datasets/yamaerenay/spotify-dataset-19212020-160k-tracks), plus editorial tags. The source flags for official or licensed uploads and artist and title checks reduce mismatches. Video availability and attribution can change. Depth for imported artists is a rough estimate based on historical reach. Release years are left unknown where unavailable, so decade filters exclude those songs. The panel displays live rankings only with a YouTube key.
+The index holds 8,579 artists and 25,522 tracks before merging with the starter catalog. All have Spotify IDs, 12,736 have YouTube IDs, and about three quarters have a release year. It contains facts extracted from the [Spotify and YouTube snapshot](https://www.kaggle.com/datasets/salvatorerastelli/spotify-and-youtube) and the [Spotify genre snapshot](https://www.kaggle.com/datasets/yamaerenay/spotify-dataset-19212020-160k-tracks), plus editorial tags. The source flags for official or licensed uploads and artist and title checks reduce mismatches. Video availability and attribution can change. Depth for imported artists is a rough estimate based on historical reach. Artists without a video come from the track snapshot, limited to those with a style label and a popularity of 50 or more. Release years are left unknown where unavailable, so decade filters exclude those songs. The panel displays live rankings only with a YouTube key.
 
-To rebuild, run the following from the repository root with Python 3 and GitHub CLI. Only the compact index ships to browsers.
+Search accepts misspellings, initials (**rhcp**), plain spellings of stylized names (**pink**, **asap rocky**), and artist and song in either order (**creep by radiohead**). Results from outside the catalog appear under **More online**.
+
+Spotify IDs for the hand-picked starter songs are in `lib/starters.json`, matched on exact artist and title from the same track files and Spotify's catalog.
+
+To rebuild the index, run the following from the repository root with Python 3 and GitHub CLI. Only the compact index ships to browsers.
 
 ```sh
 gh api repos/mehak598/Spotify-YouTube-Exploratory-Data-Analysis/git/blobs/f24bb98a5d194dee3e3830bf4284f97c35046ab3 -H 'Accept: application/vnd.github.raw+json' > /tmp/songs.csv
 gh api repos/akhopkar01/spotify-analyzed/git/blobs/ab30405cbbba2b45b6631de9dcde7e0efd5c768a -H 'Accept: application/vnd.github.raw+json' > /tmp/genres.csv
-python3 scripts/catalog.py /tmp/songs.csv /tmp/genres.csv
+gh api repos/akhopkar01/spotify-analyzed/contents/data/data.csv -H 'Accept: application/vnd.github.raw+json' > /tmp/tracks.csv
+python3 scripts/catalog.py /tmp/songs.csv /tmp/genres.csv /tmp/tracks.csv
 ```
 
 Up to 25 recent artist lookups are cached in this browser for one hour with offline fallback for seven days. Clearing site storage removes cached discoveries along with saved crates. There is no shared user database.
@@ -55,7 +68,9 @@ Up to 25 recent artist lookups are cached in this browser for one hour with offl
 
 Start with one artist or song and add up to four more. The five picks combine genre tags, curated scenes, musical characteristics, feedback and the selected discovery style. The index uses rounded tempo, energy, acousticness, danceability and instrumentalness from the same track snapshot. These are approximate signals. Try “like Remi Wolf but more funky” or “Crash Into Me”. Use **Share seeds** to send the starting point or **Share mix** to include specific catalog tracks. Links use the URL fragment. Recipients can only resolve tracks in their own catalog. The install manifest supports adding the site to the home screen. Playback needs internet access.
 
-Run `node scripts/discovery.test.mjs` for the 100-search coverage and ranking checks. Run `npm run typecheck`, `npm run build` and `npm run build:site` for both app builds.
+Picks appear immediately from the catalog. Similar artists from Deezer, ListenBrainz and Last.fm then refine them, unless you have already played, saved or rated one. Artists missing from the catalog bring their own popular songs. Without a YouTube key or a Spotify connection those play as previews, so they are labelled and ranked below songs that play in full.
+
+Run `npm test` for search, playback order, provider and ranking checks. Run `npm run typecheck`, `npm run build` and `npm run build:site` for both app builds.
 
 ## Optional Supabase connection
 

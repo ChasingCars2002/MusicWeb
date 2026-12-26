@@ -1,6 +1,7 @@
 import { useMemo, useState, useRef } from "react";
 import { Check, CirclePlus, Orbit, Play, Plus, Shuffle, X } from "lucide-react";
-import { Track, byArtist, color, cover, formats, genres, key, playbackOrder, unique } from "@/lib/music";
+import Art from "./Art";
+import { Track, byArtist, color, formats, genres, key, playbackOrder, unique } from "@/lib/music";
 
 export function Deck({
   track,
@@ -44,12 +45,7 @@ export function Deck({
           }}
           onPointerCancel={() => setDx(0)}
         >
-          <img
-            src={track.cover}
-            draggable={false}
-            alt=""
-            onError={(e) => (e.currentTarget.src = cover(6))}
-          />
+          <Art track={track} />
           <h2>{track.title}</h2>
           <p>
             {track.artist} {track.year ? " · " + track.year : ""}
@@ -99,7 +95,7 @@ export function Rows({
         return (
           <div key={key(t) + i} className="row">
             <button onClick={() => play(t, i)} className={current && key(t) === key(current) ? "on" : ""}>
-              <img src={t.cover} alt="" onError={(e) => (e.currentTarget.src = cover(6))} />
+              <Art track={t} />
               <span>
                 {t.title}
                 <em>

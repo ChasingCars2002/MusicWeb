@@ -15,17 +15,28 @@ import {
   Minimize2,
   ExternalLink,
   LoaderCircle,
-  MonitorPlay,
+  AudioLines,
   X,
 } from "lucide-react";
-import { premiumDevice } from "@/lib/premium";
-import { playSpotify } from "@/lib/spotify";
-import { cover, resolve, Track, youtubeId, youtubeLink } from "@/lib/music";
+import {
+  Engine,
+  Events,
+  startPreview,
+  startSpotifyEmbed,
+  startSpotifyPremium,
+  startYouTube,
+} from "@/lib/engines";
+import { playbackPlan, Provider, Source, sourceName } from "@/lib/playback";
+import Art from "./Art";
+import { spotifyUri } from "@/lib/spotify";
+import { api, resolve, spotifyLink, Track, youtubeId, youtubeLink } from "@/lib/music";
 
 export type Selection = { track: Track; start: number; autoplay: boolean };
 type Props = {
-  artwork: string;
-  premium: boolean;
+  connected: boolean;
+  provider: Provider;
+  setProvider: (provider: Provider) => void;
+  youtubeSearch: boolean;
   selection: Selection;
   playing: boolean;
   setPlaying: (v: boolean) => void;
@@ -42,37 +53,14 @@ type Props = {
   command: number;
 };
 
-let loading: Promise<void> | undefined;
-function loadAPI() {
-  if (window.YT?.Player) return Promise.resolve();
-  if (!loading)
-    loading = new Promise<void>((done, reject) => {
-      const tag = document.createElement("script");
-      const timer = setTimeout(fail, 12000);
-      function fail() {
-        loading = undefined;
-        tag.remove();
-        clearTimeout(timer);
-        reject(new Error("YouTube is unavailable on this network."));
-      }
-      Object.assign(window, {
-        onYouTubeIframeAPIReady: () => {
-          clearTimeout(timer);
-          done();
-        },
-      });
-      tag.src = "https://www.youtube.com/iframe_api";
-      tag.onerror = fail;
-      document.head.append(tag);
-    });
-  return loading;
-}
 function clock(s: number) {
   return Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
 }
 export default function Player({
-  artwork,
-  premium,
+  connected,
+  provider,
+  setProvider,
+  youtubeSearch,
   selection,
   playing,
   setPlaying,
@@ -89,7 +77,10 @@ export default function Player({
   command,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
-  const player = useRef<YT.Player>();
+  const engine = useRef<Engine>();
+  const [source, setSource] = useState<Source>();
+  const [embedded, setEmbedded] = useState(false);
+  const [blocked, setBlocked] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(72);
@@ -98,193 +89,168 @@ export default function Player({
   const [loadingTrack, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [link, setLink] = useState("");
-  const [retrySearch, setRetrySearch] = useState(false);
   const [resolved, setResolved] = useState(selection.track);
   const generation = useRef(0);
+  const noPremium = useRef(false);
   const last = useRef({ next, repeat, volume, onResolved });
   last.current = { next, repeat, volume, onResolved };
   const { track, start } = selection;
-  const spotify = useRef<Spotify.Player>();
-  const useSpotify = premium && !track.format && !track.linked;
   function release() {
-    spotify.current?.disconnect();
-    spotify.current = undefined;
-    player.current?.destroy();
-    player.current = undefined;
+    engine.current?.destroy();
+    engine.current = undefined;
+    host.current?.replaceChildren();
   }
   function stop() {
     generation.current++;
     release();
-    host.current?.replaceChildren();
     setPlaying(false);
     setLoading(false);
+    setBlocked(false);
+    setSource(undefined);
+    setEmbedded(false);
   }
-  async function premiumPlay(from: number, id: number) {
-    const active = () => id === generation.current;
-    let lastPosition = 0;
-    const { player: devicePlayer, device } = await premiumDevice(
-      volume,
-      (state) => {
-        if (!active() || state.loading) return;
-        setPlaying(!state.paused);
-        setDuration(state.duration / 1000);
-        setElapsed(state.position / 1000);
-        if (state.paused && state.position === 0 && lastPosition > state.duration - 3000) {
-          if (last.current.repeat) void play(0);
-          else last.current.next(1);
-        }
-        lastPosition = state.position;
-      },
-      (message) => {
-        if (active()) {
-          stop();
-          setError(message);
-        }
-      },
-    );
-    if (!active()) {
-      devicePlayer.disconnect();
-      return;
+  async function openSpotify(from: number, active: () => boolean, on: Events) {
+    if (connected && !noPremium.current) {
+      try {
+        return await startSpotifyPremium(track, from, last.current.volume, active, on);
+      } catch (e) {
+        if (!active()) throw e;
+        // Free accounts and phones cannot use the SDK. The embed still works for them.
+        if (/premium|browser|timed out|unavailable\. check/i.test((e as Error).message)) noPremium.current = true;
+      }
     }
-    spotify.current = devicePlayer;
-    await playSpotify(track, device, from, active);
-    if (active()) setLoading(false);
+    const uri = await spotifyUri(track);
+    if (!uri) throw new Error("No Spotify match found.");
+    if (!active() || !host.current) throw new Error("Cancelled");
+    setEmbedded(true);
+    return startSpotifyEmbed(host.current, uri, from, active, on);
   }
-  async function play(from: number, searchAgain = retrySearch, failedVideo = resolved.video) {
+  async function openYouTube(from: number, active: () => boolean, on: Events, exclude?: string) {
+    const result = await resolve(exclude ? { ...track, video: undefined } : track, youtube, exclude);
+    if (!active() || !host.current) throw new Error("Cancelled");
+    setResolved(result);
+    last.current.onResolved(track, result);
+    return startYouTube(host.current, result.video!, from, last.current.volume, active, on);
+  }
+  async function openPreview(active: () => boolean, on: Events) {
+    const { url } = await api<{ url: string }>("discover", { artist: track.artist, preview: track.title });
+    return startPreview(url, last.current.volume, active, on);
+  }
+  /** Walks through the playback plan until something starts. */
+  async function play(from: number, preferred = provider) {
     stop();
     const id = generation.current;
     setError("");
     setLoading(true);
     setElapsed(from);
-    try {
-      if (useSpotify) {
-        await premiumPlay(from, id);
-        return;
-      }
-      const result = await resolve(
-        searchAgain && !track.linked ? { ...track, video: undefined } : track,
-        youtube,
-        searchAgain ? failedVideo : undefined,
-      );
-      if (generation.current !== id) return;
-      setResolved(result);
-      last.current.onResolved(track, result);
-      await loadAPI();
-      if (generation.current !== id || !host.current) return;
-      const target = document.createElement("div");
-      host.current.replaceChildren(target);
-      const timer = setTimeout(() => fail("Player timed out. Open this track on YouTube."), 14000);
-      function fail(message: string) {
-        clearTimeout(timer);
-        if (generation.current !== id) return;
-        stop();
-        setError(message);
-      }
-      player.current = new YT.Player(target, {
-        videoId: result.video,
-        width: "100%",
-        height: "100%",
-        playerVars: {
-          playsinline: 1,
-          autoplay: 1,
-          start: Math.floor(from),
-          origin: location.origin,
-          rel: 0,
-        },
-        events: {
-          onReady: (e) => {
-            clearTimeout(timer);
-            if (generation.current !== id) return;
-            e.target.setVolume(last.current.volume);
+    const queue: { source: Source; exclude?: string }[] = playbackPlan(track, preferred, {
+      youtubeSearch,
+      spotifySearch: connected,
+    }).map((source) => ({ source }));
+    const problems: string[] = [];
+    async function advance() {
+      while (id === generation.current) {
+        const step = queue.shift();
+        if (!step) {
+          stop();
+          setError(
+            problems.find((problem) => !/preview/i.test(problem)) ||
+              "No playable version found. Connect Spotify, add a YouTube key, or paste a link below.",
+          );
+          return;
+        }
+        // Events from an abandoned source must not touch the one that replaced it.
+        let current = true;
+        const active = () => current && id === generation.current;
+        const guard = <A extends unknown[]>(run: (...args: A) => void) => (...args: A) => {
+          if (active()) run(...args);
+        };
+        const on: Events = {
+          playing: guard((value) => {
+            setPlaying(value);
+            if (value) setBlocked(false);
+          }),
+          time: guard((position, total) => {
+            setElapsed(position);
+            if (total) setDuration(total);
+          }),
+          ended: guard(() => {
+            if (last.current.repeat) void play(0, preferred);
+            else last.current.next(1);
+          }),
+          blocked: guard(() => {
+            setPlaying(false);
             setLoading(false);
-            e.target.playVideo();
-          },
-          onAutoplayBlocked: () => {
-            if (id === generation.current) {
-              setPlaying(false);
-              setLoading(false);
-            }
-          },
-          onStateChange: (e) => {
-            if (id !== generation.current) return;
-            setPlaying(e.data === 1);
-            if (e.data === 0) {
-              if (last.current.repeat) {
-                e.target.seekTo(0, true);
-                e.target.playVideo();
-              } else last.current.next(1);
-            }
-          },
-          onError: ({ data }) => {
-            if (id !== generation.current) return;
-            if (!searchAgain && !track.linked && youtube && [100, 101, 150].includes(data)) {
-              clearTimeout(timer);
-              setRetrySearch(true);
-              void play(from, true, result.video);
-              return;
-            }
-            setRetrySearch(true);
-            fail("This video can’t play here. Try YouTube directly.");
-          },
-        },
-      });
-    } catch (e) {
-      if (id !== generation.current) return;
-      stop();
-      setError((e as Error).message);
+            setBlocked(true);
+          }),
+          failed: guard((message) => {
+            current = false;
+            problems.push(message);
+            retryVideo(step);
+            release();
+            setPlaying(false);
+            setLoading(true);
+            void advance();
+          }),
+        };
+        setSource(step.source);
+        setEmbedded(false);
+        try {
+          const opened =
+            step.source === "youtube"
+              ? await openYouTube(from, active, on, step.exclude)
+              : step.source === "spotify"
+                ? await openSpotify(from, active, on)
+                : await openPreview(active, on);
+          if (!active()) {
+            opened.destroy();
+            return;
+          }
+          engine.current = opened;
+          setLoading(false);
+          return;
+        } catch (e) {
+          if (!active()) return;
+          current = false;
+          problems.push((e as Error).message);
+          retryVideo(step);
+          release();
+        }
+      }
     }
+    // Look for another upload once when the known video refuses to embed.
+    function retryVideo(step: { source: Source; exclude?: string }) {
+      if (step.source === "youtube" && track.video && !track.linked && !step.exclude && youtubeSearch)
+        queue.unshift({ source: "youtube", exclude: track.video });
+    }
+    await advance();
   }
   useEffect(() => {
-    setRetrySearch(false);
     setLink("");
     setDuration(track.duration || 0);
     setElapsed(start);
     setResolved(track);
     setError("");
-    if (selection.autoplay) void play(start, false);
+    if (selection.autoplay) void play(start);
     else stop();
     return () => {
       generation.current++;
       release();
     };
-  }, [selection, useSpotify]);
+  }, [selection]);
   useEffect(() => {
-    const timer = setInterval(() => {
-      if (spotify.current) {
-        const device = spotify.current;
-        void device
-          .getCurrentState()
-          .then((state) => {
-            if (state && device === spotify.current) {
-              setElapsed(state.position / 1000);
-              setDuration(state.duration / 1000);
-            }
-          })
-          .catch(() => {});
-        return;
-      }
-      if (!player.current?.getCurrentTime) return;
-      setElapsed(player.current.getCurrentTime() || 0);
-      const total = player.current.getDuration();
-      if (total) setDuration(total);
-    }, 350);
-    return () => clearInterval(timer);
-  }, []);
+    noPremium.current = false;
+  }, [connected]);
   function toggle() {
-    if (loadingTrack) {
-      stop();
-      return;
-    }
-    if (spotify.current) {
-      void spotify.current.togglePlay();
-      return;
-    }
-    if (!player.current?.playVideo) {
-      void play(elapsed);
-      return;
-    }
-    if (playing) player.current.pauseVideo();
-    else player.current.playVideo();
+    if (loadingTrack) stop();
+    else if (!engine.current) void play(elapsed);
+    else if (playing) engine.current.pause();
+    else engine.current.play();
+  }
+  function choose(next: Provider) {
+    if (next === provider && (!source || source === next)) return;
+    setProvider(next);
+    if (engine.current || loadingTrack || error) void play(source === "preview" ? 0 : elapsed, next);
   }
   const previousCommand = useRef(command);
   useEffect(() => {
@@ -293,25 +259,35 @@ export default function Player({
   }, [command]);
   function changeVolume(v: number) {
     setVolume(v);
-    void spotify.current?.setVolume(v / 100);
-    player.current?.setVolume?.(v);
+    engine.current?.volume?.(v);
   }
-  const showing = (!useSpotify && (player.current || loadingTrack || video)) || error;
+  const visual = source === "youtube" || embedded;
+  const outside = (source || provider) === "spotify" ? spotifyLink(track) : undefined;
+  const place = outside ? "Spotify" : "YouTube";
+  const fixedVolume = embedded;
+  const showing = visual || error || (loadingTrack && source !== "preview");
   return (
     <>
       <section
-        className={"video " + (video ? "big " : "") + (!showing ? "concealed" : "")}
-        aria-label="YouTube player"
+        className={
+          "video " +
+          (video && !embedded ? "big " : "") +
+          (embedded ? "embedded " : "") +
+          (!showing ? "concealed" : "")
+        }
+        aria-label={place + " player"}
       >
         <div className="videoHead">
-          <a href={youtubeLink(resolved)} target="_blank" rel="noreferrer">
-            YouTube <ExternalLink />
+          <a href={outside || youtubeLink(resolved)} target="_blank" rel="noreferrer">
+            {place} <ExternalLink />
           </a>
-          <button aria-label={video ? "Compact video" : "Expand video"} onClick={() => setVideo(!video)}>
-            {video ? <Minimize2 /> : <Maximize2 />}
-          </button>
+          {!embedded && (
+            <button aria-label={video ? "Compact video" : "Expand video"} onClick={() => setVideo(!video)}>
+              {video ? <Minimize2 /> : <Maximize2 />}
+            </button>
+          )}
           <button
-            aria-label="Close video and stop"
+            aria-label="Close player and stop"
             onClick={() => {
               stop();
               setVideo(false);
@@ -323,23 +299,25 @@ export default function Player({
         </div>
         <div ref={host} className="iframeHost" />
         {loadingTrack && (
-          <div className="videoState">
+          <div className="videoState" role="status">
             <LoaderCircle className="spin" />
-            Loading YouTube…
+            Loading {source ? sourceName[source] : "player"}…
           </div>
         )}
+        {blocked && !error && (
+          <p className="tapHint" role="status">
+            Press play in the {place} player to start.
+          </p>
+        )}
         {error && (
-          <div className="videoState">
+          <div className="videoState" role="alert">
             {error}
-            <a href={youtubeLink(resolved)} target="_blank" rel="noreferrer">
-              Open YouTube <ExternalLink />
+            <a href={outside || youtubeLink(resolved)} target="_blank" rel="noreferrer">
+              Open {place} <ExternalLink />
             </a>
-            {!useSpotify && !resolved.video && !youtube ? (
-              <button onClick={openConnections}>Connections</button>
-            ) : (
-              <button onClick={() => play(elapsed)}>Retry</button>
-            )}
-            {!useSpotify && (!resolved.video || retrySearch) && (
+            <button onClick={() => play(elapsed)}>Retry</button>
+            <button onClick={openConnections}>Connections</button>
+            {!track.linked && (
               <form
                 className="videoMatch"
                 onSubmit={(event) => {
@@ -362,10 +340,15 @@ export default function Player({
       </section>
       <footer className="player">
         <div className="identity">
-          <img src={artwork} alt="" onError={(e) => (e.currentTarget.src = cover(6))} />
+          <Art track={track} />
           <div>
             <strong>{resolved.title}</strong>
-            <span>{track.artist}</span>
+            <span>
+              {track.artist}
+              {source && !loadingTrack && source !== provider && (
+                <em className="fallback"> · {source === "preview" ? "30-sec preview" : "on " + sourceName[source]}</em>
+              )}
+            </span>
           </div>
           <button
             aria-label={saved ? "Remove from crate" : "Save to crate"}
@@ -425,39 +408,47 @@ export default function Player({
               onChange={(e) => {
                 const t = +e.target.value;
                 setElapsed(t);
-                void spotify.current?.seek(t * 1000);
-                player.current?.seekTo?.(t, true);
+                engine.current?.seek(t);
               }}
             />
             <span>{duration ? clock(duration) : "–:––"}</span>
           </div>
         </div>
         <div className="extras">
-          {useSpotify ? (
-            <span className="on">Spotify</span>
-          ) : (
-            <button
-              aria-label="Toggle video"
-              className="videoButton"
-              aria-pressed={video}
-              onClick={() => {
-                setVideo(!video);
-                if (!showing) toggle();
-              }}
-            >
-              <span className="youtubeLogo">
-                <Play fill="white" />
-              </span>
-              <span>Video</span>
-              <MonitorPlay />
-            </button>
-          )}
-          <button aria-label={volume ? "Mute" : "Unmute"} onClick={() => changeVolume(volume ? 0 : 72)}>
+          <div className="sources" role="group" aria-label="Play with">
+            {(["youtube", "spotify"] as const).map((name) => (
+              <button
+                key={name}
+                aria-pressed={provider === name}
+                aria-label={"Play with " + sourceName[name]}
+                title={"Play with " + sourceName[name]}
+                onClick={() => choose(name)}
+              >
+                {name === "youtube" ? (
+                  <span className="youtubeLogo">
+                    <Play fill="white" />
+                  </span>
+                ) : (
+                  <span className="spotifyLogo">
+                    <AudioLines />
+                  </span>
+                )}
+                <span className="sourceLabel">{sourceName[name]}</span>
+              </button>
+            ))}
+          </div>
+          <button
+            className="volumeControl"
+            disabled={fixedVolume}
+            title={fixedVolume ? "Spotify’s embedded player uses your device volume" : undefined}
+            aria-label={volume ? "Mute" : "Unmute"}
+            onClick={() => changeVolume(volume ? 0 : 72)}>
             {volume ? <Volume2 /> : <VolumeX />}
           </button>
           <input
             aria-label="Volume"
             type="range"
+            disabled={fixedVolume}
             value={volume}
             style={{ backgroundSize: volume + "% 100%" }}
             onChange={(e) => changeVolume(+e.target.value)}

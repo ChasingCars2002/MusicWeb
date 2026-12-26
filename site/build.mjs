@@ -25,6 +25,13 @@ const { outputFiles } = await build({
   },
   write: false,
 });
+// Building without the variables would silently remove account features from the live site.
+const published = await readFile("site/app.js", "utf8").catch(() => "");
+if (!url && /sb_publishable_/.test(published) && !process.argv.includes("--no-accounts")) {
+  console.error("The published build has Supabase accounts, but NEXT_PUBLIC_SUPABASE_URL is not set.");
+  console.error("Run node --env-file=.env.local site/build.mjs, or pass --no-accounts to remove them.");
+  process.exit(1);
+}
 const manifest = JSON.parse(await readFile("public/offshuffle.webmanifest", "utf8"));
 for (const icon of manifest.icons) icon.src = "./public/" + icon.src;
 await writeFile("offshuffle.webmanifest", JSON.stringify(manifest) + "\n");
