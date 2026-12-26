@@ -1,5 +1,6 @@
 import { request } from "@/lib/transport";
 import starters from "./starters.json";
+import { coreTitle } from "./search";
 
 export type Track = {
   artist: string;
@@ -385,6 +386,9 @@ export function spotifyLink(t: Track) {
   const id = t.uri?.match(/^spotify:track:([A-Za-z0-9]{22})$/)?.[1];
   return id ? "https://open.spotify.com/track/" + id : undefined;
 }
+/** The song itself when its ID is known, otherwise a Spotify search for it. */
+export const openInSpotify = (t: Track) =>
+  spotifyLink(t) || "https://open.spotify.com/search/" + encodeURIComponent(t.artist + " " + coreTitle(t.title));
 export const catalog: Track[] = [
   ...collections.flat(),
   ...vocalTracks.map(([artist, title, uri, depth, tags]) => ({
@@ -438,4 +442,23 @@ export async function resolve(t: Track, youtube: string, exclude?: string) {
     },
   );
   return { ...t, video: result.video, title: t.format && t.format !== formats[0] ? result.title : t.title };
+}
+
+export const decade = (t: Track) => Math.floor(t.year / 10) * 10;
+/** The same bands as the labels on Discover picks. */
+export const depthBands = [
+  { label: "Popular", from: 0, to: 35 },
+  { label: "Off the radar", from: 35, to: 60 },
+  { label: "Deep cuts", from: 60, to: 101 },
+];
+export type DeckFilters = { era: number; band: string; genres: string[] };
+export const noFilters: DeckFilters = { era: 0, band: "", genres: [] };
+export const filtersOn = (f: DeckFilters) => +!!f.era + +!!f.band + f.genres.length;
+export function fitsFilters(t: Track, f: DeckFilters) {
+  const band = depthBands.find((b) => b.label === f.band);
+  return (
+    (!f.era || decade(t) === f.era) &&
+    (!band || (t.depth >= band.from && t.depth < band.to)) &&
+    (!f.genres.length || f.genres.includes(t.genre))
+  );
 }

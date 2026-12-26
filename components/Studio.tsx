@@ -25,11 +25,15 @@ import {
   collections,
   color,
   cover,
+  DeckFilters,
   defaults,
+  filtersOn,
+  fitsFilters,
   formats,
   genres,
   groupFor,
   key,
+  noFilters,
   normalize,
   playbackOrder,
   searchLibrary,
@@ -139,6 +143,7 @@ export default function Studio(setup: Setup) {
   const [shuffle, setShuffle] = useState(false);
   const [hook, setHook] = useState(true);
   const [skipped, setSkipped] = useState<string[]>([]);
+  const [deckFilters, setDeckFilters] = useState(noFilters);
   const [pendingList, setPendingList] = useState("");
   const serial = useRef(0);
   const input = useRef<HTMLInputElement>(null);
@@ -147,6 +152,10 @@ export default function Studio(setup: Setup) {
   const library = useMemo(
     () => unique([...matches, ...directory.tracks, ...remote, ...crate], key),
     [matches, directory, remote, crate],
+  );
+  const deckSize = useMemo(
+    () => library.filter((t) => fitsFilters(t, deckFilters)).length,
+    [library, deckFilters],
   );
   const results = useMemo(
     () =>
@@ -531,12 +540,14 @@ export default function Studio(setup: Setup) {
     setPanel("");
     serial.current++;
     setBusy("");
-    if (next === "Swipe Deck" && next !== mode) cue(current, true, hook ? 45 : 0);
+    if (next === "Swipe Deck" && next !== mode) {
+      const fits = fitsFilters(current, deckFilters);
+      if (fits) cue(current, true, hook ? 45 : 0);
+      if (filtersOn(deckFilters)) deal(deckFilters, skipped, crate, fits);
+    }
   }
-  function swipe(right: boolean) {
-    if (right) save(current, true);
-    const past = [...skipped, key(current)];
-    const likes = right ? [current, ...crate] : crate;
+  /** Lines up the best unseen matches; stays on the current song when `keep` allows it. */
+  function deal(filters: DeckFilters, past: string[], likes: Track[], keep: boolean) {
     const score = (t: Track) =>
       likes.reduce(
         (n, s) =>
@@ -546,21 +557,39 @@ export default function Studio(setup: Setup) {
           (s.tags?.some((tag) => t.tags?.includes(tag)) ? 1 : 0),
         0,
       );
-    const deck = unique([...queue, ...library], key).filter(
-      (t) => !past.includes(key(t)) && !likes.some((s) => key(s) === key(t)),
+    const stay = keep && fitsFilters(current, filters);
+    const liked = new Set(likes.map(key));
+    // The catalog is alphabetical, so equal matches need mixing.
+    const mixed = library
+      .map((t) => ({ t, roll: Math.random() }))
+      .sort((a, b) => a.roll - b.roll)
+      .map((x) => x.t);
+    const pool = unique([...queue, ...mixed], key).filter(
+      (t) => fitsFilters(t, filters) && !liked.has(key(t)) && key(t) !== key(current),
     );
-    const scores = new Map(deck.map((t) => [t, score(t)]));
-    deck.sort((a, b) => scores.get(b)! - scores.get(a)!);
-    setSkipped(deck.length ? past : []);
+    const unseen = pool.filter((t) => !past.includes(key(t)));
+    const again = !unseen.length && pool.length > 0;
+    const deck = again ? pool : unseen;
+    setSkipped(again ? [] : past);
     if (!deck.length) {
-      setNotice("End of deck. Starting another dig.");
-      setQueue(library.slice(0, 100));
-      cue(library[0], true, hook ? 45 : 0);
+      if (stay) setQueue([current]);
+      else setNotice("No more songs fit these filters. Try widening them.");
       return;
     }
+    if (again && !stay) setNotice("End of deck. Starting another dig.");
+    const scores = new Map(deck.map((t) => [t, score(t)]));
+    deck.sort((a, b) => scores.get(b)! - scores.get(a)!);
     const ordered = playbackOrder(deck, settings.youtube);
-    cue(ordered[0], true, hook ? 45 : 0);
-    setQueue(ordered.slice(0, 100));
+    if (!stay) cue(ordered[0], true, hook ? 45 : 0);
+    setQueue((stay ? [current, ...ordered] : ordered).slice(0, 100));
+  }
+  function swipe(right: boolean) {
+    if (right) save(current, true);
+    deal(deckFilters, [...skipped, key(current)], right ? [current, ...crate] : crate, false);
+  }
+  function filterDeck(next: DeckFilters) {
+    setDeckFilters(next);
+    deal(next, skipped, crate, true);
   }
   useEffect(() => {
     function keys(event: KeyboardEvent) {
@@ -912,6 +941,10 @@ export default function Studio(setup: Setup) {
               cue(current, true, hook ? 0 : 45);
             }}
             swipe={swipe}
+            library={library}
+            filters={deckFilters}
+            onFilters={filterDeck}
+            matching={deckSize}
             explore={() => explore(current, true)}
           />
         ) : (

@@ -21,7 +21,7 @@ Open http://127.0.0.1:3000. Use `NODE_USE_ENV_PROXY=1` when the machine requires
 
 ## Playback
 
-Pick **YouTube** or **Spotify** in the player bar or in Connections. The choice is remembered in this browser. If a song cannot start on that service, OffShuffle tries the other one, then a 30-second iTunes or Deezer preview. The player names the source whenever it differs from your choice.
+Pick **YouTube** or **Spotify** in the player bar or in Connections. The choice is remembered in this browser. If a song cannot start on that service, OffShuffle tries the other one, then a 30-second iTunes or Deezer preview. The player names the source whenever it differs from your choice. While a preview plays, **Open in Spotify** leads to the full song, or to a Spotify search for it when its link is not known.
 
 - **Spotify without setup** uses the official embedded player. Listeners signed in to Spotify in the same browser hear full songs, others hear a preview. Some browsers require a tap inside the embed first. Its volume follows the device.
 - **Spotify connected** can also find songs that have no stored ID. Premium accounts on supported desktop browsers use the Web Playback SDK with volume and seek. Other accounts fall back to the embed.
@@ -38,7 +38,7 @@ All integrations are optional. Add the variables in `.env.local` before startup,
 
 ## Controls
 
-Search by artist or song, paste a YouTube or Spotify playlist URL, or pick a starter seed. Drag artists, pan, scroll to zoom, and click to play and expand. The genre legend filters the graph. In Swipe Deck use **J / ←** to skip, **L / →** to save, **Space** for playback, and **↑** for the artist graph. Toggle the 45-second hook to start at the beginning.
+Search by artist or song, paste a YouTube or Spotify playlist URL, or pick a starter seed. Drag artists, pan, scroll to zoom, and click to play and expand. The genre legend filters the graph. In Swipe Deck use **J / ←** to skip, **L / →** to save, **Space** for playback, and **↑** for the artist graph. Toggle the 45-second hook to start at the beginning. The filters beside the deck (behind a **Filters** button on small screens) limit it to a decade, an obscurity band and any mix of genres.
 
 Select an artist in the constellation or press **Top 5** to play or save songs. Without a YouTube key, the panel lists up to five catalog tracks in unranked order. With a key, OffShuffle searches up to 50 embeddable music videos, checks artist credits and duration, and ranks up to five distinct titles by YouTube views. Each count belongs to the most viewed matching upload for that song. Rankings are cached for an hour to reduce API usage.
 
@@ -48,9 +48,11 @@ Explorer ranks up to 15 matching tracks by obscurity. Narrow filters may have fe
 
 The two builds load `public/artists.json` separately from the application. Type a name, track, or exact style such as **grunge**, **k-pop** or **house** into search. Select **Explore** on a style to shuffle its artists. Shared tags, especially rare ones, guide the graph. Hover over a node to see matching tags. The graph recenters on the next selection when it reaches 40 nodes.
 
-The index holds 8,579 artists and 25,522 tracks before merging with the starter catalog. All have Spotify IDs, 12,736 have YouTube IDs, and about three quarters have a release year. It contains facts extracted from the [Spotify and YouTube snapshot](https://www.kaggle.com/datasets/salvatorerastelli/spotify-and-youtube) and the [Spotify genre snapshot](https://www.kaggle.com/datasets/yamaerenay/spotify-dataset-19212020-160k-tracks), plus editorial tags. The source flags for official or licensed uploads and artist and title checks reduce mismatches. Video availability and attribution can change. Depth for imported artists is a rough estimate based on historical reach. Artists without a video come from the track snapshot, limited to those with a style label and a popularity of 50 or more. Release years are left unknown where unavailable, so decade filters exclude those songs. The panel displays live rankings only with a YouTube key.
+The index holds 9,594 artists and 28,817 tracks before merging with the starter catalog. All have Spotify IDs, 12,736 have YouTube IDs, and about three quarters have a release year. It contains facts extracted from the [Spotify and YouTube snapshot](https://www.kaggle.com/datasets/salvatorerastelli/spotify-and-youtube) and the [Spotify genre snapshot](https://www.kaggle.com/datasets/yamaerenay/spotify-dataset-19212020-160k-tracks), plus editorial tags. The source flags for official or licensed uploads and artist and title checks reduce mismatches. Video availability and attribution can change. Depth for imported artists is a rough estimate based on historical reach. Artists without a video come from the track snapshot, limited to those with a style label and a popularity of 50 or more. Release years are left unknown where unavailable, so decade filters exclude those songs. The panel displays live rankings only with a YouTube key.
 
 Search accepts misspellings, initials (**rhcp**), plain spellings of stylized names (**pink**, **asap rocky**), and artist and song in either order (**creep by radiohead**). Results from outside the catalog appear under **More online**.
+
+Newer artists and songs are in `scripts/recent-artists.json`: names, popular songs and release years from Deezer, Spotify IDs from ListenBrainz and Spotify's catalog, and style labels from MusicBrainz or shared by at least two related artists. `catalog.py` includes that file in a rebuild. After editing it, run `python3 scripts/recent.py` to add the changes to the index.
 
 Spotify IDs for the hand-picked starter songs are in `lib/starters.json`, matched on exact artist and title from the same track files and Spotify's catalog.
 

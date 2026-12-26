@@ -29,7 +29,7 @@ import {
 import { playbackPlan, Provider, Source, sourceName } from "@/lib/playback";
 import Art from "./Art";
 import { spotifyUri } from "@/lib/spotify";
-import { api, resolve, spotifyLink, Track, youtubeId, youtubeLink } from "@/lib/music";
+import { api, openInSpotify, resolve, spotifyLink, Track, youtubeId, youtubeLink } from "@/lib/music";
 
 export type Selection = { track: Track; start: number; autoplay: boolean };
 type Props = {
@@ -349,6 +349,17 @@ export default function Player({
                 <em className="fallback"> · {source === "preview" ? "30-sec preview" : "on " + sourceName[source]}</em>
               )}
             </span>
+            {source === "preview" && !loadingTrack && (
+              <a
+                className="fullSong"
+                href={openInSpotify(track)}
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => engine.current?.pause()}
+              >
+                Open in Spotify <ExternalLink />
+              </a>
+            )}
           </div>
           <button
             aria-label={saved ? "Remove from crate" : "Save to crate"}
