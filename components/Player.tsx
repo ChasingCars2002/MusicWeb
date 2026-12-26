@@ -123,18 +123,18 @@ export default function Player({
     if (!uri) throw new Error("No Spotify match found.");
     if (!active() || !host.current) throw new Error("Cancelled");
     setEmbedded(true);
-    return startSpotifyEmbed(host.current, uri, from, on);
+    return startSpotifyEmbed(host.current, uri, from, active, on);
   }
   async function openYouTube(from: number, active: () => boolean, on: Events, exclude?: string) {
     const result = await resolve(exclude ? { ...track, video: undefined } : track, youtube, exclude);
     if (!active() || !host.current) throw new Error("Cancelled");
     setResolved(result);
     last.current.onResolved(track, result);
-    return startYouTube(host.current, result.video!, from, last.current.volume, on);
+    return startYouTube(host.current, result.video!, from, last.current.volume, active, on);
   }
-  async function openPreview(on: Events) {
+  async function openPreview(active: () => boolean, on: Events) {
     const { url } = await api<{ url: string }>("discover", { artist: track.artist, preview: track.title });
-    return startPreview(url, last.current.volume, on);
+    return startPreview(url, last.current.volume, active, on);
   }
   /** Walks through the playback plan until something starts. */
   async function play(from: number, preferred = provider) {
@@ -201,7 +201,7 @@ export default function Player({
               ? await openYouTube(from, active, on, step.exclude)
               : step.source === "spotify"
                 ? await openSpotify(from, active, on)
-                : await openPreview(on);
+                : await openPreview(active, on);
           if (!active()) {
             opened.destroy();
             return;

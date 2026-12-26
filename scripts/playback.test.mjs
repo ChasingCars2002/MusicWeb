@@ -5,7 +5,7 @@ import test from "node:test";
 const code = await build({
   stdin: {
     contents:
-      'export * from "./lib/directory"; export * from "./lib/music"; export * from "./lib/search"; export * from "./lib/playback"; export { findSeeds } from "./lib/recommend"; export { POST as discover } from "./app/api/discover/route"; export { bestMatch, searchOnline } from "./lib/providers"',
+      'export * from "./lib/directory"; export * from "./lib/music"; export * from "./lib/search"; export * from "./lib/playback"; export { findSeeds } from "./lib/recommend"; export { POST as discover } from "./app/api/discover/route"; export { bestMatch, searchOnline } from "./lib/providers"; export { startPreview, startSpotifyEmbed, startYouTube } from "./lib/engines"',
     resolveDir: process.cwd(),
   },
   write: false,
@@ -111,4 +111,61 @@ test("a misspelled artist resolves, merges sources and ranks agreement first", a
       assert.equal(data.neighbors[0].artist, "Both Agree");
     },
   );
+});
+
+const events = Object.fromEntries(["playing", "time", "ended", "blocked", "failed"].map((name) => [name, () => {}]));
+const swap = (t, values) => {
+  for (const [name, value] of Object.entries(values)) {
+    const had = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+    t.after(() => (had ? Object.defineProperty(globalThis, name, had) : delete globalThis[name]));
+  }
+};
+
+test("a player abandoned while its API loads leaves the new player alone", async (t) => {
+  swap(t, {
+    window: globalThis,
+    document: { createElement: () => ({ remove() {} }), head: { append() {} } },
+    location: { origin: "https://example.com" },
+    YT: { Player: function () { throw new Error("YouTube started anyway"); } },
+  });
+  for (const [start, callback, api] of [
+    [(host, active) => app.startYouTube(host, "video", 0, 50, active, events), "onYouTubeIframeAPIReady"],
+    [
+      (host, active) => app.startSpotifyEmbed(host, "spotify:track:1", 0, active, events),
+      "onSpotifyIframeApiReady",
+      { createController() { throw new Error("Spotify started anyway"); } },
+    ],
+  ]) {
+    let live = true;
+    let replaced = 0;
+    const opening = start({ replaceChildren: () => replaced++ }, () => live);
+    live = false;
+    globalThis[callback](api);
+    await assert.rejects(opening, /Cancelled/);
+    assert.equal(replaced, 0, callback);
+  }
+});
+
+test("a preview that times out or is abandoned never starts later", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let audio;
+  swap(t, {
+    Audio: class {
+      plays = 0;
+      constructor() { audio = this; }
+      play() { this.plays++; return Promise.resolve(); }
+      pause() {}
+      removeAttribute() {}
+    },
+  });
+  const slow = app.startPreview("clip", 50, () => true, events);
+  t.mock.timers.tick(10001);
+  await assert.rejects(slow, /too long/);
+  audio.oncanplay?.();
+  assert.equal(audio.plays, 0);
+  const abandoned = app.startPreview("clip", 50, () => false, events);
+  audio.oncanplay();
+  await assert.rejects(abandoned, /Cancelled/);
+  assert.equal(audio.plays, 0);
 });

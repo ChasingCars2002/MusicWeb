@@ -58,9 +58,12 @@ export async function startYouTube(
   video: string,
   from: number,
   level: number,
+  active: () => boolean,
   on: Events,
 ): Promise<Engine> {
   await youtubeAPI();
+  // Another player may own the host by now.
+  if (!active()) throw new Error("Cancelled");
   const target = document.createElement("div");
   host.replaceChildren(target);
   return new Promise((resolve, reject) => {
@@ -136,12 +139,23 @@ type EmbedAPI = {
  * Spotify's public embed. It needs no app registration: listeners signed in to
  * Spotify in this browser hear full songs, and others hear a preview.
  */
-export async function startSpotifyEmbed(host: HTMLElement, uri: string, from: number, on: Events): Promise<Engine> {
+export async function startSpotifyEmbed(
+  host: HTMLElement,
+  uri: string,
+  from: number,
+  active: () => boolean,
+  on: Events,
+): Promise<Engine> {
   const api: EmbedAPI = await spotifyAPI();
+  if (!active()) throw new Error("Cancelled");
   const target = document.createElement("div");
   host.replaceChildren(target);
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("Spotify took too long to respond.")), 12000);
+    let expired = false;
+    const timer = setTimeout(() => {
+      expired = true;
+      reject(new Error("Spotify took too long to respond."));
+    }, 12000);
     api.createController(target, { uri, width: "100%", height: "152" }, (controller) => {
       let started = false;
       let finished = false;
@@ -149,6 +163,10 @@ export async function startSpotifyEmbed(host: HTMLElement, uri: string, from: nu
       let hint: ReturnType<typeof setTimeout>;
       controller.addListener("ready", () => {
         clearTimeout(timer);
+        if (expired || !active()) {
+          controller.destroy();
+          return reject(new Error("Cancelled"));
+        }
         controller.play();
         hint = setTimeout(() => {
           if (!started) on.blocked();
@@ -246,7 +264,7 @@ export async function startSpotifyPremium(
   };
 }
 
-export function startPreview(url: string, level: number, on: Events): Promise<Engine> {
+export function startPreview(url: string, level: number, active: () => boolean, on: Events): Promise<Engine> {
   const audio = new Audio(url);
   audio.volume = level / 100;
   const engine: Engine = {
@@ -255,14 +273,20 @@ export function startPreview(url: string, level: number, on: Events): Promise<En
     seek: (seconds) => (audio.currentTime = seconds),
     volume: (value) => (audio.volume = value / 100),
     destroy: () => {
-      audio.onerror = audio.onpause = audio.onended = null;
+      audio.oncanplay = audio.onerror = audio.onpause = audio.onended = null;
       audio.pause();
       audio.removeAttribute("src");
     },
   };
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("The preview took too long to load.")), 10000);
+    const abandon = (message: string) => {
+      clearTimeout(timer);
+      engine.destroy();
+      reject(new Error(message));
+    };
+    const timer = setTimeout(() => abandon("The preview took too long to load."), 10000);
     audio.oncanplay = () => {
+      if (!active()) return abandon("Cancelled");
       clearTimeout(timer);
       audio.oncanplay = null;
       audio.onplay = () => on.playing(true);
@@ -273,9 +297,6 @@ export function startPreview(url: string, level: number, on: Events): Promise<En
       engine.play();
       resolve(engine);
     };
-    audio.onerror = () => {
-      clearTimeout(timer);
-      reject(new Error("The preview could not load."));
-    };
+    audio.onerror = () => abandon("The preview could not load.");
   });
 }
