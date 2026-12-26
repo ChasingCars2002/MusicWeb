@@ -25,6 +25,7 @@ Pick **YouTube** or **Spotify** in the player bar or in Connections. The choice 
 
 - **Spotify without setup** uses the official embedded player. Listeners signed in to Spotify in the same browser hear full songs, others hear a preview. Some browsers require a tap inside the embed first. Its volume follows the device.
 - **Spotify connected** can also find songs that have no stored ID. Premium accounts on supported desktop browsers use the Web Playback SDK with volume and seek. Other accounts fall back to the embed.
+- **Liked on Spotify, saved to My Crate** works while Spotify is connected and the tab is open. OffShuffle reads the newest Liked Songs when you return to the page and once a minute during playback. Earlier likes stay out, and removing a like on Spotify leaves the crate alone. Without a connection the embed gives the page no way to see its save button.
 - **Live sessions, mixes and pasted videos** always use YouTube first.
 
 ## Connections

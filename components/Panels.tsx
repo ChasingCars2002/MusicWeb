@@ -97,6 +97,7 @@ export function Connections({
             Premium accounts get full songs with volume and seek controls. Free accounts play through
             Spotify’s embedded player.
           </p>
+          <p>Songs you like on Spotify while this tab is open are added to My Crate.</p>
           {busy && <p>{busy}</p>}
         </div>
       ) : (
